@@ -1,4 +1,4 @@
-# AlexDemo 64k
+# Der fünfte Faden (AlexDemo)
 
 `Spec.md` (v3.1) is the contract: every requirement, limit, stage and the final verification live there. `ENVIRONMENT.json` describes this Mac. This file adds the quality bar and the working method the spec leaves open. Where they disagree, `Spec.md` wins.
 
@@ -6,7 +6,7 @@
 
 The measure is the **jury**: a demoscene jury and a musician in front of this MacBook Air, sound on, lights off. Iterate until you would show the demo to them. The spec checklist is the floor. Time, tokens and iterations are unlimited (`ENVIRONMENT.json` → `limits`), so spend them.
 
-- **Quality over bytes.** There is no size limit. Write plain unpacked code and spend bytes where they improve picture or sound.
+- **Quality over bytes.** `alexdemo-64k` is the historical filename, not a byte budget. There is no required binary size or upper limit. Keep the executable unpacked; do not pad it to a target size. Record the signed file size for reference only, as specified in `Spec.md`.
 - **One work.** One visual language (palette, light, materials, motion), one musical idea that develops, and every phase growing out of the one before along FROM NOISE TO ORDER.
 
 ## Direction first
