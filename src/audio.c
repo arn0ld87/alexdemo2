@@ -8,6 +8,7 @@
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <unistd.h>
 
 #define BLOCK_FRAMES  1000
@@ -153,12 +154,14 @@ static double output_latency(void)
     return frames / rate;
 }
 
-static void open_output(void)
+static OSStatus open_output(void)
 {
     const AudioComponentDescription wanted = { kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput,
                                                kAudioUnitManufacturer_Apple, 0, 0 };
     const AudioComponent component = AudioComponentFindNext(NULL, &wanted);
-    if (!component || AudioComponentInstanceNew(component, &unit)) return;
+    if (!component) return kAudioHardwareUnspecifiedError;
+    OSStatus status = AudioComponentInstanceNew(component, &unit);
+    if (status) return status;
 
     const AudioStreamBasicDescription format = {
         .mSampleRate = RATE, .mFormatID = kAudioFormatLinearPCM,
@@ -166,13 +169,13 @@ static void open_output(void)
         .mBytesPerPacket = 8, .mFramesPerPacket = 1, .mBytesPerFrame = 8, .mChannelsPerFrame = 2, .mBitsPerChannel = 32,
     };
     const AURenderCallbackStruct callback = { pull, NULL };
-    if (AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format) ||
-        AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback) ||
-        AudioUnitInitialize(unit))
-        return;
+    if ((status = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format)) ||
+        (status = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback)) ||
+        (status = AudioUnitInitialize(unit)))
+        return status;
 
     atomic_store_explicit(&latency, output_latency(), memory_order_relaxed);
-    AudioOutputUnitStart(unit);
+    return AudioOutputUnitStart(unit);
 }
 
 void audio_start(void)
@@ -180,7 +183,8 @@ void audio_start(void)
     // A provisional origin lets the piece run and end on time even if no callback ever arrives.
     // The first callback replaces it with the real one while the picture is still black.
     atomic_store(&origin, host_time() - start_time);
-    open_output();
+    const OSStatus status = open_output();
+    if (status) fprintf(stderr, "alexdemo-64k: no audio output (error %d), running silent\n", (int)status);
 }
 
 double audio_time_at(double host)

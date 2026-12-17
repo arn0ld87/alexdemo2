@@ -43,6 +43,7 @@ static double number(const char *text)
 
 #define MAX_SIDE  8192                                 // keeps width * height * 8 far inside an int
 #define MAX_TIMES 100000                               // pictures in one range
+#define MIN_PEAK  0.1f                                 // a quieter track counts as silent
 
 static int              width = 3420, height = 2224;
 static id<MTLDevice>       device;
@@ -105,6 +106,10 @@ static uint8_t *encoded(void)
     static uint8_t *pixels, curve[65536];
     if (!pixels) {
         pixels = malloc((size_t)(width * height * 4));
+        if (!pixels) {
+            fprintf(stderr, "no memory for %d x %d\n", width, height);
+            exit(1);
+        }
         for (int i = 0; i < 65536; i++) {
             const __fp16 half = *(const __fp16 *)&(const uint16_t){ (uint16_t)i };
             const float  x    = half > 0 ? fminf(half, 1.0f) : 0.0f;
@@ -159,7 +164,18 @@ static void write_wav(const char *path)
         exit(1);
     }
     fclose(file);
-    printf("%s: %.3f s, synthesized in %.2f s CPU\n", path, (double)TRACK_FRAMES / RATE, audio_synth_seconds());
+
+    float    peak = 0;
+    uint32_t bad  = 0;                                                     // NaN or infinite
+    for (uint32_t i = 0; i < TRACK_FRAMES * 2; i++) {
+        if (!isfinite(track[i])) bad++;
+        else peak = fmaxf(peak, fabsf(track[i]));
+    }
+    printf("%s: %.3f s, peak %.3f, synthesized in %.2f s CPU\n", path, (double)TRACK_FRAMES / RATE, peak, audio_synth_seconds());
+    if (bad || peak < MIN_PEAK) {
+        fprintf(stderr, "broken track: %u samples not finite, peak %.3f\n", bad, peak);
+        exit(1);
+    }
 }
 
 // MARK: live run
