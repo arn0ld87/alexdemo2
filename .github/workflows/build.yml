@@ -39,7 +39,7 @@ jobs:
       - name: Build the debug target
         run: make debug CC="$STRICT_CC"
 
-      - name: Render the whole track offline
+      - name: Render the whole track offline, reject silence and NaN
         run: |
           build/alexdemo-debug --wav "$RUNNER_TEMP/track.wav"
           afinfo "$RUNNER_TEMP/track.wav" | tee "$RUNNER_TEMP/info.txt"
