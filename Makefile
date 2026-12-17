@@ -4,7 +4,7 @@
 # make clean    remove everything that was built
 
 DEMO    := alexdemo-64k
-SOURCES := main.m video.m audio.c synth.c
+SOURCES := main.m video.m audio.c synth.c score.c stage.c
 HEADERS := $(wildcard src/*.h)
 
 CC      := xcrun --sdk macosx clang
@@ -35,6 +35,7 @@ build/shader.metal: src/config.h src/shader.metal
 	cat $^ > $@
 
 build/ship/video.m.o build/debug/video.m.o: build/shader.metal
+build/ship/synth.c.o build/debug/synth.c.o: CFLAGS += -O3 -ffast-math
 
 check: $(DEMO) build/shader.metal
 	xcrun metal -std=metal3.1 -Wall -Wextra -c build/shader.metal -o build/shader.air

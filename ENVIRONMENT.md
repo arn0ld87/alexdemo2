@@ -28,8 +28,8 @@ Das MacBook Air (Mac15,12) hat einen Apple M3 mit 4 Performance- und
 
 Im macOS-SDK und unter `/System/Library/Frameworks` sind Cocoa, AppKit, Metal,
 QuartzCore, MetalKit, AudioToolbox, CoreAudio, Accelerate und OpenGL vorhanden.
-Die Demo verwendet Cocoa/AppKit, Metal mit `CAMetalLayer` und
-`CAMetalDisplayLink` aus QuartzCore, AudioToolbox und CoreAudio.
+Die Demo verwendet Cocoa/AppKit, Metal mit `CAMetalLayer` aus QuartzCore,
+AudioToolbox und CoreAudio.
 
 ## Anzeige (gemessen)
 
@@ -38,11 +38,17 @@ Die Demo verwendet Cocoa/AppKit, Metal mit `CAMetalLayer` und
 | Panel | 2560 × 1664 Pixel, 60 Hz |
 | Eingestellter Modus | 1710 × 1112 Punkte, Framebuffer 3420 × 2224 Pixel, Skalierung 2,0 |
 | Notch | oberste 37,5 Punkte der Anzeige |
-| EDR | Reserve bis 2,0-fach über SDR-Weiß, aktuell 1,0 solange kein Programm sie anfordert |
+| EDR | Reserve bis 2,0-fach über SDR-Weiß, 1,0 solange kein Programm sie anfordert, 2,0 während die Demo läuft |
+| `CAMetalDisplayLink` | gibt einem Bild höchstens zwei Bildwechsel Zeit (`preferredFrameLatency` ist bei 2 begrenzt) und verbietet spätere Anzeigezeitpunkte. Mitten im Stück stieg die Verzögerung um einen Bildwechsel, dabei gingen ein bis zwei Bilder verloren |
+| Eigener Bildtakt | Die Arbeit an einem Bild beginnt drei bis vier Bildwechsel (50 bis 67 ms) vor seiner Anzeige. Ausreißer bis 28 ms GPU-Zeit blieben ohne Lücke |
+| Deckender Layer | Anzeigeverzögerung wechselt zwischen zwei und drei Bildwechseln, nicht deckend zwischen drei und vier. Annahme: macOS gibt deckende Vollbild-Layer zeitweise direkt aus. Die Demo meldet ihren Layer deshalb als nicht deckend |
+| GPU-Takt | macOS senkt ihn so weit, dass ein Bild rund 14,5 ms braucht, egal welche Szene. Reine Rechenzeit bei vollem Takt: 2 bis 11 ms |
 | GPU-Familie | Apple 9, Metal 3 und 4, Hardware-Raytracing, MSAA 1×, 2×, 4× |
 
 macOS rechnet den Framebuffer auf das Panel herunter. Die Demo gibt deshalb in
-Framebuffer-Auflösung aus und skaliert ihr Bild bewusst selbst dorthin.
+Framebuffer-Auflösung aus und skaliert ihr Bild bewusst selbst dorthin. Wann ein
+Bild auf dem Panel erscheint, misst sie über `presentedTime` und rechnet es in
+die Bildzeit ein. Bild und gehörter Ton liegen dadurch im Median 0,01 ms auseinander.
 
 ## Audio (gemessen)
 

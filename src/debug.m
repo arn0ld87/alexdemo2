@@ -19,15 +19,43 @@ static const char usage[] =
     "  with the window:\n"
     "    --from T --to T        play this part, --loop repeats it\n"
     "    --mute                 no sound, same clock\n"
+    "    --hidden               invisible window without focus, to measure while the Mac is in use\n"
     "    --log FILE             per-frame times as CSV\n";
 
+bool debug_hidden;
+
+static void __attribute__((noreturn)) fail(const char *reason, const char *value)
+{
+    fprintf(stderr, "%s: %s\n%s", reason, value, usage);
+    exit(2);
+}
+
+// The whole text has to be a finite number.
+static double number(const char *text)
+{
+    char        *end;
+    const double value = strtod(text, &end);
+    if (end == text || *end || !isfinite(value)) fail("not a number", text);
+    return value;
+}
+
 // MARK: offline pictures
+
+#define MAX_SIDE  8192                                 // keeps width * height * 8 far inside an int
+#define MAX_TIMES 100000                               // pictures in one range
 
 static int              width = 3420, height = 2224;
 static id<MTLDevice>       device;
 static id<MTLCommandQueue> queue;
 static id<MTLTexture>      target;
 static id<MTLBuffer>       readback;
+
+static int side(const char *text)
+{
+    const double value = number(text);
+    if (value < 1 || value > MAX_SIDE || value != floor(value)) fail("size must be a whole number from 1 to 8192", text);
+    return (int)value;
+}
 
 static void offline_init(void)
 {
@@ -46,13 +74,18 @@ static void offline_init(void)
     descriptor.storageMode = MTLStorageModePrivate;
     target   = [device newTextureWithDescriptor:descriptor];
     readback = [device newBufferWithLength:(NSUInteger)(width * height * 8) options:MTLResourceStorageModeShared];
+    if (!target || !readback) {
+        fprintf(stderr, "no GPU memory for %d x %d\n", width, height);
+        exit(1);
+    }
 }
 
 // Draws one picture and returns its GPU time in seconds.
 static double draw(double time, bool read)
 {
     id<MTLCommandBuffer> commands = [queue commandBuffer];
-    video_draw(commands, target, time, 1.0f, 1.0f);
+    video_scene(commands, width, height, time, 1.0f, 1.0f);
+    video_film(commands, target);
     if (read) {
         id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
         [blit copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
@@ -102,10 +135,13 @@ static void each_time(int argc, const char **argv, int first, void (^body)(doubl
 {
     for (int i = first; i < argc && argv[i][0] != '-'; i++) {
         double a, b, step;
-        if (sscanf(argv[i], "%lf:%lf:%lf", &a, &b, &step) == 3)
+        int    used = 0;
+        if (sscanf(argv[i], "%lf:%lf:%lf%n", &a, &b, &step, &used) == 3) {
+            if (argv[i][used] || !isfinite(a) || !isfinite(b) || !(step > 0) || b < a || (b - a) / step > MAX_TIMES)
+                fail("not a usable range", argv[i]);
             for (int k = 0; a + k * step <= b + 1e-9; k++) @autoreleasepool { body(a + k * step); }
-        else
-            @autoreleasepool { body(atof(argv[i])); }
+        } else
+            @autoreleasepool { body(number(argv[i])); }
     }
 }
 
@@ -131,27 +167,35 @@ static void write_wav(const char *path)
 #define LOG_FRAMES 65536
 
 typedef struct {
-    double time, target, shown, cpu, gpu;
+    double time;                   // second of the piece
+    double called;                 // host time at which the work on the frame began
+    double shown;                  // host time of the presentation
+    double error;                  // seconds between the moment that was drawn and the moment that was heard
+    double cpu, gpu;               // seconds
 } Record;
 
 static Record               records[LOG_FRAMES];
 static _Atomic unsigned int count;
 static const char          *log_path;
 
-void debug_frame(id<MTLCommandBuffer> commands, CAMetalDisplayLinkUpdate *update, double time)
+unsigned int debug_scene(id<MTLCommandBuffer> scene, double time, double called)
 {
-    const unsigned int n = atomic_fetch_add(&count, 1);
-    if (n >= LOG_FRAMES) return;
-    Record *record = &records[n];
-    // The display link calls back at targetTimestamp minus the frame latency. CPU time is measured to the end of encoding.
-    static double last;
-    const double  now = host_time();
+    const unsigned int n      = atomic_fetch_add(&count, 1) % LOG_FRAMES;
+    Record            *record = &records[n];
     record->time   = time;
-    record->target = update.targetPresentationTimestamp;
-    record->cpu    = now - last;
-    last           = now;
-    [commands addCompletedHandler:^(id<MTLCommandBuffer> done) { record->gpu = done.GPUEndTime - done.GPUStartTime; }];
-    [update.drawable addPresentedHandler:^(id<MTLDrawable> drawable) { record->shown = drawable.presentedTime; }];
+    record->called = called;
+    record->cpu    = host_time() - called;
+    [scene addCompletedHandler:^(id<MTLCommandBuffer> done) { record->gpu = done.GPUEndTime - done.GPUStartTime; }];
+    return n;
+}
+
+void debug_present(id<MTLDrawable> drawable, unsigned int number)
+{
+    Record *record = &records[number];
+    [drawable addPresentedHandler:^(id<MTLDrawable> done) {
+        record->shown = done.presentedTime;
+        record->error = audio_time_at(done.presentedTime) - record->time;
+    }];
 }
 
 static int ascending(const void *a, const void *b)
@@ -164,7 +208,7 @@ void debug_report(void)
 {
     usleep(100000);                                                        // lets the last handlers finish
     const unsigned int n = atomic_load(&count) < LOG_FRAMES ? atomic_load(&count) : LOG_FRAMES;
-    static double      gpu[LOG_FRAMES];
+    static double      gpu[LOG_FRAMES], off[LOG_FRAMES];
     unsigned int       used = 0, late = 0, dropped = 0;
     double             worst = 0, worst_time = 0;
     for (unsigned int i = 0; i < n; i++) {
@@ -174,22 +218,28 @@ void debug_report(void)
             late++;
             fprintf(stderr, "  gap of %.1f ms before %.3f s\n", (records[i].shown - records[i - 1].shown) * 1e3, records[i].time);
         }
+        off[used]   = fabs(records[i].error);
         gpu[used++] = records[i].gpu;
         if (records[i].gpu > worst) worst = records[i].gpu, worst_time = records[i].time;
     }
     qsort(gpu, used, sizeof *gpu, ascending);
-    if (used)
+    qsort(off, used, sizeof *off, ascending);
+    if (used) {
         fprintf(stderr, "%u frames, %u gaps, %u dropped, GPU median %.2f ms, 99%% %.2f ms, worst %.2f ms at %.2f s\n", used, late,
                 dropped, gpu[used / 2] * 1e3, gpu[used * 99 / 100] * 1e3, worst * 1e3, worst_time);
+        fprintf(stderr, "picture against sound: median %.2f ms, 99%% %.2f ms\n", off[used / 2] * 1e3, off[used * 99 / 100] * 1e3);
+    }
     fprintf(stderr, "audio: %u frames late, device latency %.1f ms, synthesizer %.2f s CPU\n", audio_underruns(),
             audio_latency() * 1e3, audio_synth_seconds());
     if (!log_path) return;
     FILE *file = fopen(log_path, "w");
     if (!file) { perror(log_path); return; }
-    fputs("time,interval_ms,presentation_error_ms,gpu_ms\n", file);
-    for (unsigned int i = 1; i < n; i++)
-        fprintf(file, "%.4f,%.3f,%.3f,%.3f\n", records[i].time, (records[i].shown - records[i - 1].shown) * 1e3,
-                (records[i].shown - records[i].target) * 1e3, records[i].gpu * 1e3);
+    fputs("time,interval_ms,start_to_panel_ms,sync_error_ms,cpu_ms,gpu_ms\n", file);
+    for (unsigned int i = 1; i < n; i++) {
+        const Record *r = &records[i];
+        fprintf(file, "%.4f,%.3f,%.3f,%.3f,%.3f,%.3f\n", r->time, (r->shown - r[-1].shown) * 1e3,
+                (r->shown - r->called) * 1e3, r->error * 1e3, r->cpu * 1e3, r->gpu * 1e3);
+    }
     fclose(file);
 }
 
@@ -200,14 +250,18 @@ bool debug_main(int argc, const char **argv)
     double from = 0, to = LENGTH_SEC;
     bool   loop = false, done = false;
     for (int i = 1; i < argc; i++)                                         // options that others depend on come first
-        if (!strcmp(argv[i], "--size") && i + 2 < argc) width = atoi(argv[i + 1]), height = atoi(argv[i + 2]);
+        if (!strcmp(argv[i], "--size")) {
+            if (i + 2 >= argc) fail("missing value", argv[i]);
+            width = side(argv[i + 1]), height = side(argv[i + 2]);
+        }
 
     for (int i = 1; i < argc; i++) {
         const char *option = argv[i], *value = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(option, "--mute"))               audio_mute();
         else if (!strcmp(option, "--loop"))          loop = true;
-        else if (!strcmp(option, "--from") && value) from = atof(argv[++i]);
-        else if (!strcmp(option, "--to") && value)   to = atof(argv[++i]);
+        else if (!strcmp(option, "--hidden"))        debug_hidden = true;
+        else if (!strcmp(option, "--from") && value) from = number(argv[++i]);
+        else if (!strcmp(option, "--to") && value)   to = number(argv[++i]);
         else if (!strcmp(option, "--log") && value)  log_path = argv[++i];
         else if (!strcmp(option, "--size"))          i += 2;
         else if (!strcmp(option, "--wav") && value) {
@@ -233,7 +287,8 @@ bool debug_main(int argc, const char **argv)
             });
             done = true;
         } else if (!strcmp(option, "--raw") && i + 3 < argc) {
-            const double fps = atof(argv[i + 1]), a = atof(argv[i + 2]), b = atof(argv[i + 3]);
+            const double fps = number(argv[i + 1]), a = number(argv[i + 2]), b = number(argv[i + 3]);
+            if (!(fps > 0) || (b - a) * fps > MAX_TIMES) fail("not a usable frame rate", argv[i + 1]);
             i += 3;
             offline_init();
             for (int k = 0; a + k / fps < b - 1e-9; k++) @autoreleasepool {

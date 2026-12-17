@@ -8,4 +8,7 @@
 // Compiles the embedded shader source. Returns nil on success, otherwise a readable reason.
 NSString *video_init(id<MTLDevice> device);
 
-void video_draw(id<MTLCommandBuffer> commands, id<MTLTexture> target, double time, float fade, float headroom);
+// Drawing takes two steps. The scene is nearly all the work and needs no drawable, so it can start early.
+// The film step develops the latest scene into the target.
+void video_scene(id<MTLCommandBuffer> commands, double width, double height, double time, float fade, float headroom);
+void video_film(id<MTLCommandBuffer> commands, id<MTLTexture> target);

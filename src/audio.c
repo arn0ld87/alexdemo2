@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "config.h"
+#include "score.h"
 #include "synth.h"
 
 #include <AudioToolbox/AudioToolbox.h>
@@ -67,6 +68,7 @@ void audio_prepare(double from)
     seconds_per_tick = (double)base.numer / base.denom * 1e-9;
     start_time       = from;
     play_pos         = (uint32_t)(from * RATE);
+    score_init();                                     // before any thread reads it
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);
