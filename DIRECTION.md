@@ -2,7 +2,7 @@
 
 Arbeitstitel der Demo `alexdemo-64k`. Dieses Dokument ist der Maßstab für Bild, Ton und Schnitt. Ändert sich die Richtung, wird es zuerst hier geändert.
 
-Abweichung von `Spec.md` v3.0: Alex hat die exakte Größe von 65.536 Byte am 17.12.2026 aufgehoben, die Datei darf größer sein. Alle anderen Vorgaben gelten.
+Seit Spec.md v3.1 vom 17.12.2026 ist die Dateigröße frei. Der historische Programmname bleibt erhalten.
 
 ## Kernidee
 
@@ -32,7 +32,7 @@ Der fünfte Faden ist also das Fis: die Durterz, der fünfte Teilton von D und d
 
 **Licht:** eine schmale, warme Lampe, geführt wie in der Hand, dazu eine kalte Aufhellung fünf bis sechs Blenden darunter. Der Hintergrund ist schwarz, der dunkle Raum des Zuschauers geht ins Bild über.
 
-**Kamera:** eine Einstellung ohne Schnitt. Haar, Gewölbe, Webfach, Stoff, und am Ende wieder ein Haar. Die feine Handunruhe verschwindet in dem Maß, in dem die Spannung steigt. Ab 45,0 s steht die Kamera ruhig.
+**Kamera:** eine Einstellung ohne Schnitt. Haar, Gewölbe, Webfach, Stoff, und am Ende wieder ein Haar. Die feine Handunruhe verschwindet in dem Maß, in dem die Spannung steigt. Beim Wechsel ins Webfach folgt die Schärfe dem ersten roten Schuss bis an die Webkante. Der Lichtakzent erreicht sein Maximum beim Anschlag. Ab 45,0 s steht die Kamera ruhig.
 
 ### Palette
 
@@ -106,7 +106,7 @@ Die Audioposition ist die einzige Uhr. Die Bildzeit ist der Moment, in dem ein S
 
 Gerasterte Fadengeometrie statt Raymarching. Zielbudget höchstens 10 ms GPU in der teuersten Sekunde, gemessen auf dem warmen, lüfterlosen Gerät. Unscharfe Fäden werden als weiche Bänder über die scharfen geblendet. Glanz wird mit der projizierten Fadenbreite weicher, Fäden werden nie dünner als ein Pixel.
 
-Gemessen am 17.12.2026 bei 2560 × 1664 mit 4× MSAA: 2 ms am Anfang, 8 bis 11 ms im Knäuel (teuerste Stelle bei 11 s), 4 bis 10 ms im Rest.
+Historische Messung vor der getrennten Erfassung von Szene und Film am 17.12.2026 bei 2560 × 1664 mit 4× MSAA: 2 ms am Anfang, 8 bis 11 ms im Knäuel (teuerste Stelle bei 11 s), 4 bis 10 ms im Rest. Aktuelles Verfahren und Grenzen stehen in [Technik](docs/technik.md).
 
 ## Prüfsteine
 

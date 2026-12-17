@@ -4,7 +4,8 @@
 #include <math.h>
 #include <stdlib.h>
 
-Event score[SCORE_MAX];
+static Event events[SCORE_MAX];
+const Event *const score = events;
 int   score_length;
 
 #define BAR(n) (((n) - 1) * BAR_SEC)
@@ -26,7 +27,7 @@ static const float pulls[]  = { 0.10f, 0.09f, 0.09f, 0.08f, 0.07f, 0.05f, 0.04f,
 // The rows leave open what score_strokes() derives from the harmony.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wmissing-field-initializers"
-Bow bows[] = {
+static Bow players[] = {
     { 0, 30.96f, 1, .058f, -.2f, 3.2f, .02f, 900 },        { 0.8f, 30.16f, .5f, .050f, .1f, 3, .02f, 700 },                // loose, they converge
     { 4, 26.96f, 1.5f, .060f, .3f, 5, .02f, 1000 },        { 8, 22.96f, 2.25f, .054f, -.5f, 5, .02f, 1300 },
     { 14, 16.96f, 3.375f, .050f, .5f, 4, .02f, 1800 },     { 20, 10.96f, 4.5f, .046f, -.1f, 4, .02f, 2600 },
@@ -58,7 +59,7 @@ Bow bows[] = {
     { 86, 2.1f, 7.5f, .135f, 0, .06f, .16f, 8200 },     { 86, 2.1f, 3.75f, .165f, .1f, .06f, .16f, 6200 },                 // C#
     { 88, 4.7f, 8, .130f, 0, .06f, 1.5f, 8600 },        { 88, 4.7f, 4, .170f, .1f, .06f, 1.6f, 6600 },                     // D
 };
-Cord cords[] = {
+static Cord bass_notes[] = {
     { 32, 7.6f, 1 }, { 40, 3.8f, .85f },
     { 44, 1.4f, .8f }, { 45.5f, 1.4f, .62f }, { 47, .9f, .6f }, { 48, 1.4f, .8f }, { 49.5f, 1.4f, .65f }, { 51, .9f, .65f },
     { 52, 1.4f, .85f }, { 53.5f, 1.4f, .68f }, { 55, .9f, .68f }, { 56, 1.4f, .88f }, { 57.5f, 1.4f, .72f }, { 59, .9f, .72f },
@@ -67,7 +68,9 @@ Cord cords[] = {
     { 84, 1.4f, 1 }, { 85.5f, 1.4f, .85f }, { 87, .9f, .8f }, { 88, 5, 1.1f },
 };
 #pragma clang diagnostic pop
-static_assert(sizeof bows / sizeof *bows == BOW_COUNT && sizeof cords / sizeof *cords == CORD_COUNT);
+const Bow *const bows = players;
+const Cord *const cords = bass_notes;
+static_assert(sizeof players / sizeof *players == BOW_COUNT && sizeof bass_notes / sizeof *bass_notes == CORD_COUNT);
 
 static int score_bar(float time)
 {
@@ -97,10 +100,10 @@ static float tuned(int shaft, int bar)
 // The fifth partial of D is the F sharp, so it stays out until the reveal. Over G it is a B, a warm hint that may be heard.
 static void score_strokes(void)
 {
-    for (int i = 0; i < BOW_COUNT; i++) bows[i].fifth = bows[i].beat * BEAT_SEC >= REVEAL_SEC;
+    for (int i = 0; i < BOW_COUNT; i++) players[i].fifth = players[i].beat * BEAT_SEC >= REVEAL_SEC;
     for (int i = 0; i < CORD_COUNT; i++) {
-        cords[i].ratio = score_root(score_bar(cords[i].beat * BEAT_SEC));
-        cords[i].fifth = cords[i].beat * BEAT_SEC >= REVEAL_SEC || cords[i].ratio == 1.0f / 3.0f;
+        bass_notes[i].ratio = score_root(score_bar(bass_notes[i].beat * BEAT_SEC));
+        bass_notes[i].fifth = bass_notes[i].beat * BEAT_SEC >= REVEAL_SEC || bass_notes[i].ratio == 1.0f / 3.0f;
     }
 }
 
@@ -119,7 +122,7 @@ static void add(Kind kind, float time, int shaft, int octave, float strength, fl
 {
     if (score_length == SCORE_MAX) abort();                        // a mistake in the score, not a runtime condition
     const int bar = score_bar(time + 0.001f);
-    score[score_length++] = (Event){ .time = time, .strength = strength, .place = place, .kind = (uint8_t)kind,
+    events[score_length++] = (Event){ .time = time, .strength = strength, .place = place, .kind = (uint8_t)kind,
                                      .shaft = (uint8_t)shaft, .octave = (int8_t)octave,
                                      .fifth = kind == PLUCK && time >= REVEAL_SEC && shaft % 2 == 0,
                                      .ratio = kind == PARTIAL ? (float)shaft : shaft == GAP ? 0 : ldexpf(tuned(shaft, bar), octave) };
@@ -142,7 +145,7 @@ static void pluck(float time, int shaft, int octave, float strength)
 static void shot(float time, int shaft, float strength, float from, float length)
 {
     add(SHOT, time, shaft, 0, strength, from);
-    score[score_length - 1].length = length;
+    events[score_length - 1].length = length;
 }
 
 static void strum(float time, int shafts, float strength)
@@ -254,5 +257,5 @@ void score_init(void)
     for (int k = 0; k < 4; k++) add(PARTIAL, BAR(24) + (float)k * BEAT_SEC, 5 - k, 0, 0.7f, 0.0f);
     add(PLUCK, BAR(25), 0, 0, 0.9f, 0.0f);
 
-    qsort(score, (size_t)score_length, sizeof *score, by_time);
+    qsort(events, (size_t)score_length, sizeof *score, by_time);
 }

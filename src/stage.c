@@ -124,7 +124,7 @@ static View view_at(float time)
     view.target   = (Vec3){ TRACK(target.x), TRACK(target.y), TRACK(target.z) };
     view.focal    = TRACK(focal);
     view.focus    = TRACK(focus);
-    view.aperture = TRACK(aperture);
+    view.aperture = fmaxf(0, TRACK(aperture));  // Hermite roundoff just before a closed aperture
     return view;
 }
 
@@ -161,17 +161,13 @@ static void light(Frame *f, int i, Vec3 at, Vec3 target, float intensity, float 
 
 static const Vec3 warm = { 1.0f, 0.80f, 0.56f }, gold = { 1.0f, 0.72f, 0.38f }, neutral = { 0.95f, 0.97f, 1.0f };
 
-Cast stage(double at, float width, float height, Frame *f)
+static View camera(float t, float width, float height, Frame *f, float *distance)
 {
-    const float t = (float)at;
-    memset(f, 0, sizeof *f);
-    Cast cast = { 0 };
-
     // Camera. The unsteady hand calms down as the threads tighten.
     View        view  = view_at(t);
     const float shake = (1 - smooth(16, 45, t)) * 0.010f;
     const float reach = simd_distance(view.eye, view.target);
-    const float kick  = (pulse(BEAT, t, 18) * 0.004f + pulse(RATCHET, t, 14) * mixf(0.003f, 0.008f, smooth(15, 18, t)) * (t < 20)) * (1 - smooth(39, 42, t));
+    const float kick  = (pulse(BEAT, t, 18) * 0.004f + pulse(RATCHET, t, 14) * mixf(0.003f, 0.008f, smooth(15, 18, t)) * (t < JERK_SEC)) * (1 - smooth(39, 42, t));
     view.target += reach * (Vec3){ shake * (sinf(t * 0.9f) + 0.5f * sinf(t * 2.3f + 1)) , 0,
                                    shake * (sinf(t * 1.1f + 2) + 0.4f * sinf(t * 2.9f)) + kick };
     const Vec3 forward = simd_normalize(view.target - view.eye);
@@ -184,11 +180,27 @@ Cast stage(double at, float width, float height, Frame *f)
     f->forward = four(forward, 0);
     f->size    = (VEC4){ width, height, width / height, 1 };
     const float pixels = height / 1664;
-    f->lens    = (VEC4){ view.focus > 0.5f ? view.focus : reach, view.aperture * pixels, 0.62f, smooth(27, 30, t) };
+    // Rack focus from the eye of the vault to the incoming weft. Follow
+    // the crossing, then hand off to the camera target over the next bar.
+    // A zero focus key means track the target, never a distance of zero.
+    float focus = t >= 30 ? reach : view.focus;
+    if (t > 27 && t < 30) {
+        const float y = 22 * (1 - smooth(WEAVE_SEC + 0.14f, FIRST_BEAT_SEC, t));
+        const float thread = simd_dot((Vec3){ 0, y, 0 } - view.eye, forward);
+        focus = mixf(focus, thread, smooth(27, WEAVE_SEC, t));
+        focus = mixf(focus, reach, smooth(FIRST_BEAT_SEC, 30, t));
+    }
+    f->lens = (VEC4){ focus, view.aperture * pixels, 0.62f, smooth(27, 30, t) };
 
     const float tension = score_tension(t);
     f->clock = (VEC4){ t, tension, smooth(19.9f, 27, t), 1 };
 
+    *distance = reach;
+    return view;
+}
+
+static void loom(float t, View view, Frame *f)
+{
     // Plucked threads, per shaft.
     for (int i = 0; i < 10; i++) f->pluck[i] = (VEC4){ 99, 0, 0, 0 };
     for (int i = 0; i < score_length && score[i].time <= t; i++) {
@@ -208,45 +220,77 @@ Cast stage(double at, float width, float height, Frame *f)
     const float open = smooth(25, 27.2f, t) * (1 - smooth(41, 42.4f, t));
     const float gap  = next_beat && packed ? next_beat->time - packed->time : 1.25f;
     const float since = packed ? t - packed->time : 99;
-    const float flat = smooth(24.9f, 27.2f, t), far_end = t < 20 ? view.eye.y + 800 : mixf(mixf(view.eye.y + 800, 330, smooth(20, 20.4f, t)), view.eye.y + 1150, smooth(24.6f, 27, t));
+    const float flat = smooth(24.9f, 27.2f, t), far_end = t < JERK_SEC ? view.eye.y + 800 : mixf(mixf(view.eye.y + 800, 330, smooth(20, 20.4f, t)), view.eye.y + 1150, smooth(24.6f, 27, t));
     f->hall  = (VEC4){ 1 - flat, 1.15f * (1 - smooth(20, 25.6f, t)), -230, far_end };
-    f->cloth = (VEC4){ fell, open * 11, t < 28.125f ? -400 : fell, rows ? smooth(0.12f * gap, 0.45f * gap, since) : 1 };
+    f->cloth = (VEC4){ fell, open * 11, t < FIRST_BEAT_SEC ? -400 : fell, rows ? smooth(0.12f * gap, 0.45f * gap, since) : 1 };
     f->shot  = (VEC4){ -1000, 0, 0, 0 };
-    if (t >= 27.5f && t < 42.5f && flying && next_beat && flying->time > 27 && next_beat->time > flying->time) {
+    // Separate the slow plain-weave flights. From twill onward the
+    // held red line connects closely spaced picks through the accelerando.
+    if (t >= WEAVE_SEC && t < DARK_SEC && flying && next_beat && flying->time > 27 &&
+        (t >= TWILL_SEC || !packed || flying->time > packed->time) && next_beat->time > flying->time) {
         const float side  = flying->place, span = 70;
         const float tip   = clamp((t - flying->time) / flying->length, 0, 1);
         const float pack  = clamp(1 - (next_beat->time - t) / fminf(0.11f, 0.3f * gap), 0, 1);
-        f->shot = (VEC4){ fell + mixf(t < 28.125f ? 22 : 6.5f, 0, pack * pack), side * span, side * span * (1 - 2 * tip), 0 };
+        // The slow first picks leave time to see the reed brake at contact.
+        const float seat = t < TWILL_SEC ? smooth(0, 1, pack) : pack * pack;
+        if (rows && t < TWILL_SEC) f->cloth.z += seat;
+        f->shot = (VEC4){ fell + mixf(t < FIRST_BEAT_SEC ? 22 : 6.5f, 0, seat), side * span, side * span * (1 - 2 * tip), 0 };
     }
     f->wave = (VEC4){ 99, 0, 1, 0 };                                                     // the last one is the time of the folds
     if (t >= 47.5f) {
         const float bar = floorf(t / BAR_SEC) * BAR_SEC;
-        f->wave = (VEC4){ t - bar, t < 57.5f ? 1 : 0, (int)(bar / BAR_SEC) % 2 ? 1 : -1, t < 50 ? (t - 47.5f) * (t - 47.5f) / 5 : t - 48.75f };
+        f->wave = (VEC4){ t - bar, t < COUNTDOWN_SEC ? 1 : 0, (int)(bar / BAR_SEC) % 2 ? 1 : -1, t < 50 ? (t - 47.5f) * (t - 47.5f) / 5 : t - 48.75f };
     }
+}
 
+static float reed_light(float t)
+{
+    const Event *next;
+    const Event *hit = latest(BEAT, t, &next);
+    const float tail = hit ? hit->strength * expf((hit->time - t) * 7) : 0;
+    // The light catches the moving reed just before contact. The maximum
+    // stays on the scored attack, even as the last slow pick gives way to twill.
+    if (!next || next->time > TWILL_SEC) return tail;
+    return mixf(tail, next->strength, smooth(next->time - 0.10f, next->time, t));
+}
+
+static void lighting(float t, View view, Frame *f)
+{
+    const float far_end = f->hall.w;
+    const Vec3 forward = f->forward.xyz;
     // Light. One warm lamp guided by hand, a second one for the weft in the damask.
     const float unseen = t < REVEAL_SEC ? smooth(37, 39, t) : smooth(57.6f, 58.8f, t);                        // the word stays hidden until the light falls on it
     f->fill = (VEC4){ 0.010f * (1 - unseen), 0.014f * (1 - unseen), 0.023f * (1 - unseen), smooth(5.8f, 10.5f, t) };
-    const float flash = pulse(RATCHET, t, 5), beat = pulse(BEAT, t, 7);
-    if (t < 27.5f) {
-        const float jerk = t >= 20 ? expf(-(t - 20) * 2.2f) : 0;
+    const float flash = pulse(RATCHET, t, 5);
+    if (t < WEAVE_SEC) {
+        const float jerk = t >= JERK_SEC ? expf(-(t - JERK_SEC) * 2.2f) : 0;
         const Vec3  hand = { 26 * sinf(t * 0.31f), view.eye.y + 10 + 12 * sinf(t * 0.23f), 46 + 8 * sinf(t * 0.37f) };
-        light(f, 0, hand, view.eye + forward * 62, (t < 20 ? 0.75f + mixf(1.5f, 2.6f, smooth(15, 19, t)) * flash : 0.9f + 1.0f * jerk) * (1 - smooth(19.36f, 19.5f, t) * (t < 20) * 0.75f),
-              0.95f, 0.35f, simd_mix(neutral, warm, (Vec3){ 1, 1, 1 } * smooth(18, 24, t)));
-        light(f, 1, t < 20 ? view.eye + (Vec3){ 30 * sinf(t * 0.4f), 420, 70 } : (Vec3){ 8 * sinf(t * 0.4f), far_end - 25, 6 }, view.eye + (Vec3){ 0, 90, -8 }, t < 20 ? 0.8f : 2.4f + 0.8f * jerk, 1.3f, 0.5f, simd_mix((Vec3){ 0.62f, 0.80f, 1.0f }, gold, (Vec3){ 1, 1, 1 } * smooth(20, 25, t)));
-    } else if (t < 42.5f) {
-        const float back = smooth(37.5f, 42.3f, t), y = fell + mixf(2, 0, back);
+        const float turn = smooth(27, WEAVE_SEC, t);
+        const Vec3 toward = { turn, turn, turn };
+        const float beam = t < JERK_SEC ? (0.75f + mixf(1.5f, 2.6f, smooth(15, 19, t)) * flash) *
+                                           (1 - smooth(19.36f, 19.5f, t) * 0.75f) : 0.9f + jerk;
+        light(f, 0, simd_mix(hand, (Vec3){ -16, 18, 22 }, toward),
+              simd_mix(view.eye + forward * 62, (Vec3){ 0, 2, 0 }, toward), mixf(beam, 1.15f, turn),
+              mixf(0.95f, 0.75f, turn), mixf(0.35f, 0.3f, turn), simd_mix(neutral, warm, (Vec3){ 1, 1, 1 } * smooth(18, 24, t)));
+        light(f, 1, t < JERK_SEC ? view.eye + (Vec3){ 30 * sinf(t * 0.4f), 420, 70 } : (Vec3){ 8 * sinf(t * 0.4f), far_end - 25, 6 }, view.eye + (Vec3){ 0, 90, -8 }, t < JERK_SEC ? 0.8f : mixf(2.4f + 0.8f * jerk, 1.1f, turn), 1.3f, 0.5f, simd_mix((Vec3){ 0.62f, 0.80f, 1.0f }, gold, (Vec3){ 1, 1, 1 } * smooth(20, 25, t)));
+    } else if (t < DARK_SEC) {
+        const float edge = t < FIRST_BEAT_SEC ? smooth(FIRST_BEAT_SEC - 0.11f, FIRST_BEAT_SEC, t) : f->cloth.z;
+        const float back = smooth(37.5f, 42.3f, t), y = edge + mixf(2, 0, back);
         light(f, 0, (Vec3){ mixf(-16, -60, back), y + mixf(16, 70, back), mixf(22, 120, back) }, (Vec3){ 0, y, 0 },
-              mixf(1.15f, 1.9f, back) + 1.3f * beat * (1 - back), 0.75f, 0.3f, warm);
-        if (t < 28.125f) light(f, 1, (Vec3){ 0, far_end - 25, 6 }, view.eye + (Vec3){ 0, 90, -8 }, 1.1f, 1.3f, 0.5f, gold);
-        else light(f, 1, (Vec3){ mixf(6, 40, back), y - mixf(14, 130, back), mixf(18, 110, back) }, (Vec3){ 0, y, 0 }, mixf(0.65f, 1.1f, back), 0.9f, 0.3f, gold);
+              mixf(1.15f, 1.9f, back) + 1.3f * reed_light(t) * (1 - back), 0.75f, 0.3f, warm);
+        const float rim = smooth(WEAVE_SEC, FIRST_BEAT_SEC, t);
+        if (t < FIRST_BEAT_SEC)
+            light(f, 1, (Vec3){ 8 * sinf(t * 0.4f), far_end - 25, 6 }, view.eye + (Vec3){ 0, 90, -8 },
+                  1.1f * (1 - rim), 1.3f, 0.5f, gold);
+        else light(f, 1, (Vec3){ mixf(6, 40, back), y - mixf(14, 130, back), mixf(18, 110, back) }, (Vec3){ 0, y, 0 }, mixf(0.65f, 1.1f, back) * smooth(FIRST_BEAT_SEC, 28.6f, t), 0.9f, 0.3f, gold);
         f->shot.w = mixf(0.3f, 5.0f, back) * smooth(28, 30, t);
         const float close = smooth(39.7f, 40.9f, t);                                 // the letters begin at 40.4 s, from then on only the fell is lit
-        for (int i = 0; i < 2 && t > 28.1f; i++) f->mask[i] = (VEC4){ 1, fell, mixf(50, 8, close), mixf(60, 12, close) };
-    } else if (t < 45) {
+        const float width = 1 + 16 * (1 - smooth(WEAVE_SEC, 28.75f, t));
+        for (int i = 0; i < 2; i++) f->mask[i] = (VEC4){ 1, edge, width * mixf(50, 8, close), width * mixf(60, 12, close) };
+    } else if (t < REVEAL_SEC) {
         static const float letter[4] = { -66, -19, 20, 73 };                         // each string shows one letter
-        const int   k   = (int)((t - 42.5f) / BEAT_SEC);
-        const float age = t - 42.5f - (float)k * BEAT_SEC;
+        const int   k   = (int)((t - DARK_SEC) / BEAT_SEC);
+        const float age = t - DARK_SEC - (float)k * BEAT_SEC;
         for (int i = 0; i < 2; i++) {
             const int which = k - i;
             if (which < 0) continue;
@@ -264,7 +308,7 @@ Cast stage(double at, float width, float height, Frame *f)
         while (t >= sheen[part].until) part++;
         const float turn = t < 52.5f || t >= 55 ? fmodf(t, BAR_SEC) : fmodf(t - 52.5f, 1.25f);
         const float side = mixf(sheen[part].from, sheen[part].to, smooth(0, 0.32f, turn));
-        const float burst = 1.5f * expf(-(t - 45) * 5) + 0.6f * expf(-(t - 45) * 1.1f), last = smooth(55, 55.6f, t), out = 1 - smooth(57.5f, 58.9f, t);
+        const float burst = 1.5f * expf(-(t - REVEAL_SEC) * 5) + 0.6f * expf(-(t - REVEAL_SEC) * 1.1f), last = smooth(55, 55.6f, t), out = 1 - smooth(57.5f, 58.9f, t);
         const bool  low  = t > 49.8f && t < 52.7f;
         const float near = near_cloth(t);
         const Vec3  focus = low ? simd_mix((Vec3){ 0, 84, 0 }, view.target, (Vec3){ 1, 1, 1 } * near) : (Vec3){ 0, 84, 0 };
@@ -274,7 +318,10 @@ Cast stage(double at, float width, float height, Frame *f)
         light(f, 0, focus + scale * (Vec3){ -540, mixf(-140, 120, way), 230 }, focus, (1.55f * (1 - 0.97f * side) + 0.5f * burst + 0.2f * last) * out, 1.0f, 0.45f, warm);
         light(f, 1, focus + scale * (Vec3){ mixf(-170, 170, way), 540, 230 }, focus, (0.75f * smooth(0, 0.3f, side) + 1.75f * side + 0.8f * burst + 0.5f * last) * out, 1.0f, 0.45f, gold);
     }
+}
 
+static int single_thread(float t, Frame *f)
+{
     // The single thread, first loose and then taut, in the same frame.
     const float begin = smooth(0.5f, 1.4f, t) * (1 - smooth(9.6f, 12.4f, t)), end = smooth(57.6f, 58.3f, t) * (1 - smooth(60.9f, 61.6f, t));
     if (begin > 0 || end > 0) {
@@ -293,11 +340,19 @@ Cast stage(double at, float width, float height, Frame *f)
         if (t >= 60 && slack) loops = 1, strength = 1.15f * expf(-(t - slack->time) * 2.1f);
         if (t < 12 && slack) loops = 1, strength = slack->strength * expf(-(t - slack->time) * 4.5f);
         f->loops   = (VEC4){ loops, strength, t * (t < 12 ? 9.0f : 6.5f) * 6.2831853f, smooth(3.2f, 5, t) * (1 - smooth(9.5f, 11.5f, t)) };
-        cast.solos = t < 12.5f ? 16 : 10;
+        return t < 12.5f ? 16 : 10;
     }
+    return 0;
+}
+
+static Cast visible(float t, View view, float reach, Frame *f)
+{
+    Cast cast = {0};
+    const float fell = f->cloth.x, far_end = f->hall.w;
+    const int rows = (int)fell;
 
     // Only what the camera can see.
-    if (t < 29) {
+    if (t < FIRST_BEAT_SEC) {
         cast.warps = t < 5.5f ? 0 : t < 19 ? 780 : 1500, cast.warp_segments = t < 19 ? 400 : t < 20.5f ? 300 : 150;
         f->warp = (VEC4){ t < 19 ? -390 : -750, view.eye.y - 60, far_end, t < 20.5f ? 1.6f : 2.0f };
     } else {
@@ -311,9 +366,22 @@ Cast stage(double at, float width, float height, Frame *f)
         const float half = clamp(reach * 1.25f / view.focal * f->size.z + 16, 40, 136) + 60 * near_cloth(t);
         const int   first = (int)clamp(view.target.y - reach * 1.4f / view.focal - 8 - 60 * near_cloth(t), 0, 190);
         cast.wefts = rows - first + 1 > 0 ? rows - first + 1 : 1, cast.weft_segments = (int)(half * 2 * clamp(420.0f / (float)cast.wefts, 3, 10));
-        f->weft = (VEC4){ -half, half, (float)first, t < 42.5f ? 0 : 0.13f * (1 - near_cloth(t)) };
+        f->weft = (VEC4){ -half, half, (float)first, t < DARK_SEC ? 0 : 0.13f * (1 - near_cloth(t)) };
     }
 
-    cast.lint = t < 45 ? 260 : 0;
+    cast.lint = t < REVEAL_SEC ? 260 : 0;
+    return cast;
+}
+
+Cast stage(double at, float width, float height, Frame *f)
+{
+    const float t = clamp((float)at, 0, LENGTH_SEC);
+    memset(f, 0, sizeof *f);
+    float reach;
+    const View view = camera(t, width, height, f, &reach);
+    loom(t, view, f);
+    lighting(t, view, f);
+    Cast cast = visible(t, view, reach, f);
+    cast.solos = single_thread(t, f);
     return cast;
 }

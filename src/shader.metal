@@ -88,10 +88,19 @@ static Curve warp_curve(int i, float y, constant Frame &f, const device uchar *d
     const float shape = f.cloth.z < -300 ? smoothstep(-150.0, 20.0, y) * (1 - smoothstep(60.0, 300.0, y))
                                          : saturate(ahead / 30) * (1 - smoothstep(50.0, 260.0, ahead));
     const float u = (y - f.hall.z) / (f.hall.w - f.hall.z);
-    if (t >= 20 && f.cloth.z < -300) {
+    if (t >= JERK_SEC && f.cloth.z < -300) {
         const float  turn = f.hall.y * sheet, height = f.cloth.y * shape;
         const float3 line = mix(hall(spot, sheet, -turn, height, f), hall(spot, sheet, turn, height, f), u) + float3(0, y, 0);
         c.p = mix(c.p, line, t < 24 ? (tension - 0.64) / 0.36 : 1.0);
+        // Close the shed around the first shot instead of swapping the
+        // vault for an already woven surface on the downbeat.
+        if (t > WEAVE_SEC) {
+            // One slope travels from behind the lens to the fell. Blending the two heights would leave a step between them.
+            const float close  = smoothstep(WEAVE_SEC, FIRST_BEAT_SEC, t);
+            const float rise   = saturate((y - mix(-150.0, 1.0, close)) / mix(170.0, 30.0, close));
+            const float opened = mix(smoothstep(0.0, 1.0, rise), rise, close) * (1 - smoothstep(mix(60.0, 51.0, close), mix(300.0, 261.0, close), y));
+            c.p = float3(mix(c.p.x, spot, close), y, (c.p.z - sheet * height) * (1 - close) + sheet * f.cloth.y * opened);
+        }
     } else
         c.p.z += sheet * f.cloth.y * shape;
     if (t < 24) c.p += loose * tangle(spot, y, t) * float3(64, 92, 40);
@@ -113,7 +122,7 @@ static Curve warp_curve(int i, float y, constant Frame &f, const device uchar *d
 
     // Plucked strings swing in the shape of their fundamental, and light runs along them. In the hall every shaft owns one fifth
     // of the circle: D A E B climb clockwise from the lower left, the sector at the bottom stays dark.
-    const bool  vault  = t >= 20 && f.cloth.z < -300;
+    const bool  vault  = t >= JERK_SEC && f.cloth.z < -300;
     const int   shafts = t < REVEAL_SEC ? 4 : 5;
     const float circle = fract((sheet > 0 ? spot / 60 : M_PI_F - spot / 60) / TAU - 0.6) * 5;
     const int   shaft  = vault ? int(circle) : ((i % shafts) + shafts) % shafts;
@@ -121,11 +130,11 @@ static Curve warp_curve(int i, float y, constant Frame &f, const device uchar *d
         const float4 e = f.pluck[2 * shaft + k];
         if (e.x > 3) continue;
         if (vault) {
-            const float within = abs(fract(circle) - 0.5) * 2, chosen = smoothstep(1.0, 0.75, within) * (e.w > 0.5 ? step(0.5, hash1(spot * 5.1)) : 1.0);
+            const float within = abs(fract(circle) - 0.5) * 2, chosen = (1 - smoothstep(0.75, 1.0, within)) * (e.w > 0.5 ? step(0.5, hash1(spot * 5.1)) : 1.0);
             const float level  = e.y * chosen * mix(1.0, 0.4, smoothstep(26.5, 27.5, t));
             c.swing += level * exp(-e.x * 3.0) * 1.5 * sin(M_PI_F * saturate(u));
             c.shine += level * (2.6 * exp(-e.x * 3.4) + 9 * exp(-pow((y - f.eye.y - 10 - e.x * 520) / 60, 2.0)));
-        } else if (t < 20) {
+        } else if (t < JERK_SEC) {
             const float chosen = step(0.45, hash1(spot + 37 * e.w + 5 * floor(e.z * 9))) * exp(-pow((spot - e.z * 55) / 60, 2.0)) * 0.25;
             const float level  = e.y * exp(-e.x * 2.6) * chosen;
             c.swing += level * 1.9 * sin(M_PI_F * saturate((y - f.eye.y + 40) / 420)) * saturate(tension * 2 - 1);
@@ -263,10 +272,10 @@ static float3 shade(Thread in, constant Frame &f, float3 n, float3 t, float3 sid
 
     // Filaments: the thread is a twisted bundle. They fade out when they get smaller than a pixel.
     const float detail = saturate(1.5 - 3.6 * pixel), strand = filament(in), raised = fract(strand) - 0.5;
-    const float within = raised * smoothstep(0.5, 0.5 - clamp(pixel, 0.02, 0.4), abs(raised)), which = hash1(floor(strand) + float(in.number) * 7.0);
+    const float within = raised * (1 - smoothstep(0.5 - clamp(pixel, 0.02, 0.4), 0.5, abs(raised))), which = hash1(floor(strand) + float(in.number) * 7.0);
     n = normalize(n + side * within * 1.1 * detail);
     t = normalize(t + side * (0.16 + 0.10 * (which - 0.5)) * detail + n * 0.05 * (which - 0.5) * detail);
-    const float crease = 1 - 0.55 * detail * smoothstep(0.28, 0.5, abs(raised)), pair = in.kind == SOLO || f.clock.x < 28 ? 0.0 : smoothstep(0.5, 0.0, detail);
+    const float crease = 1 - 0.55 * detail * smoothstep(0.28, 0.5, abs(raised)), pair = in.kind == SOLO || f.clock.x < 28 ? 0.0 : (1 - smoothstep(0.0, 0.5, detail));
     const float half_of = in.across + (in.across < 0 ? 0.5 : -0.5);                     // from afar every thread is a pair of finer ones
     n = normalize(n + side * half_of * 1.5 * pair);
 
@@ -276,6 +285,7 @@ static float3 shade(Thread in, constant Frame &f, float3 n, float3 t, float3 sid
 
     float3 color = 0;
     for (int i = 0; i < 2; i++) {
+        if (f.lamp[i].w <= 0) continue;  // an inactive lamp has zero cone width
         const float3 d = f.lamp[i].xyz - in.world;
         const float  r2 = dot(d, d);
         const float3 l = d / sqrt(r2);
@@ -322,8 +332,8 @@ vertex Thread thread_vertex(uint id [[vertex_id]], uint instance [[instance_id]]
     const float3 q = c.p - f.eye.xyz;
     const float  depth = dot(q, f.forward.xyz);
     if (depth < 1.5) return out;
-    float clear = pass.kind == SOLO ? smoothstep(0.0, 0.25, c.shine) : f.clock.x < 20 ? smoothstep(9.0, 24.0, depth) : smoothstep(4.0, 12.0, depth);   // nothing touches the lens
-    if (pass.kind == WARP && f.clock.x < 24) clear *= smoothstep(0.0, 0.05, s) * smoothstep(1.0, 0.9, s);
+    float clear = pass.kind == SOLO ? smoothstep(0.0, 0.25, c.shine) : f.clock.x < JERK_SEC ? smoothstep(9.0, 24.0, depth) : smoothstep(4.0, 12.0, depth);   // nothing touches the lens
+    if (pass.kind == WARP && f.clock.x < 24) clear *= smoothstep(0.0, 0.05, s) * (1 - smoothstep(0.9, 1.0, s));
     if (c.shine < 0.002) return out;
 
     const float3 tangent = normalize(front - c.p + 1e-6);
@@ -338,9 +348,10 @@ vertex Thread thread_vertex(uint id [[vertex_id]], uint instance [[instance_id]]
     const float soft   = min(f.lens.y * (depth > f.lens.x ? f.lens.w : 1.0) * abs(depth - f.lens.x) / depth, f.size.y * 0.030);    // circle of confusion
     const float swing  = c.swing * pixels * (pass.kind == WARP ? abs(side.x) : 1.0);
     const float blur   = soft + swing;
-    const float crowd  = pass.kind == WARP && f.clock.x < 20 ? smoothstep(1.5, 4.0, soft) * smoothstep(16.0, 6.0, half_width) : 0.0;
+    // Reflect the domain here to retain tiny positive weights near the keep > 0 branch.
+    const float crowd  = pass.kind == WARP && f.clock.x < JERK_SEC ? smoothstep(1.5, 4.0, soft) * smoothstep(-16.0, -6.0, -half_width) : 0.0;
     const float keep   = n % 4 == 0 ? 1 + 0.6 * crowd : 1 - crowd;
-    const float fade   = smoothstep(0.12, 0.42, blur / (half_width + (f.clock.x < 20 ? 4.0 : 1.5)));
+    const float fade   = smoothstep(0.12, 0.42, blur / (half_width + (f.clock.x < JERK_SEC ? 4.0 : 1.5)));
 
     const float drawn = pass.blurred ? (fade > 0 && keep > 0 ? half_width + blur : 0.01) : fade >= 1 ? 0.0 : (half_width + 0.5 - fade * mix(min(blur, half_width), half_width, swing / (blur + 1e-4))) * smoothstep(0.0, 0.6, clear);
     const float sign  = id & 1 ? 1.0 : -1.0;
@@ -352,7 +363,7 @@ vertex Thread thread_vertex(uint id [[vertex_id]], uint instance [[instance_id]]
     out.tangent  = tangent;
     out.across   = sign * (pass.blurred ? 1.0 : (half_width + 0.5) / half_width);
     out.along    = pass.kind == WARP ? c.p.y : pass.kind == WEFT ? c.p.x : s * 60;
-    out.sharp    = half_width / drawn;
+    out.sharp    = pass.blurred ? half_width / drawn : 0;
     out.cover    = (pass.blurred ? fade * keep * clear : 1.0) * min(real / half_width, 1.0);
     out.top      = c.top;
     out.shine    = c.shine;
@@ -381,9 +392,14 @@ fragment float4 sharp_fragment(Thread in [[stage_in]], constant Frame &f [[buffe
 fragment float4 blurred_fragment(Thread in [[stage_in]])
 {
     const float u = abs(in.across), k = in.sharp, round = sqrt(saturate(1 - u * u));
-    const float lens   = mix(round * min(1.0, 1.27 * k / (1 - k + 0.15)), smoothstep(1.0, max(0.0, 2 * k - 1), u), smoothstep(0.35, 0.8, k));
-    const float string = min(1.0, 0.8 * k / (round + 0.12)) * smoothstep(1.0, 0.93, u);  // a string lingers at its turning points
-    const float alpha  = mix(lens, string, in.swing) * in.cover * mix(1.0, smoothstep(0.1, 0.6, in.top), smoothstep(0.9, 0.5, k));
+    const float rim = max(0.0, 2 * k - 1);
+    // A pinched strip (drawn = 0.01) can interpolate k > 1 into
+    // adjacent triangles. There the old ramp was increasing, not falling.
+    const float edge = rim < 1 ? 1 - smoothstep(rim, 1.0, u) :
+                       rim > 1 ? smoothstep(1.0, rim, u) : float(u < 1);
+    const float lens   = mix(round * min(1.0, 1.27 * k / (1 - k + 0.15)), edge, smoothstep(0.35, 0.8, k));
+    const float string = min(1.0, 0.8 * k / (round + 0.12)) * (1 - smoothstep(0.93, 1.0, u));  // a string lingers at its turning points
+    const float alpha  = mix(lens, string, in.swing) * in.cover * mix(1.0, smoothstep(0.1, 0.6, in.top), (1 - smoothstep(0.5, 0.9, k)));
     return float4(in.light, 1) * alpha;
 }
 
@@ -411,7 +427,7 @@ vertex Speck lint_vertex(uint id [[vertex_id]], uint instance [[instance_id]], c
 fragment float4 lint_fragment(Speck in [[stage_in]])
 {
     const float r = length(in.uv);
-    return float4(in.color * smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * r), 0);
+    return float4(in.color * (1 - smoothstep(0.75, 1.0, r)) * (0.75 + 0.5 * r), 0);
 }
 
 // MARK: lens and film
@@ -475,7 +491,7 @@ fragment float4 film_fragment(Raster in [[stage_in]], constant Frame &f [[buffer
     const float  t = f.clock.x;
     float3 color = upscale(picture, in.uv);
     color = mix(color, halo.sample(linear_clamp, in.uv).rgb, 0.045);
-    if (t > 57.4) {                                                                      // the word dissolves, the last thread is in focus
+    if (t > APART_SEC) {                                                                      // the word dissolves, the last thread is in focus
         const float melt = smoothstep(57.45, 58.5, t) * 2;
         color = mix(color, soft.sample(linear_clamp, in.uv).rgb / 5, saturate(melt));
         color = mix(color, softer.sample(linear_clamp, in.uv).rgb / 2, saturate(melt - 1));
