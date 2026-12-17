@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "benchmark": "AlexDemo 64k (macOS)",
+  "measured_on": "2026-12-17",
+  "note": "Measured values of the build and test host. Build, runs and evaluation happen on this machine.",
+  "host": {
+    "model": "Mac15,12",
+    "os": "macOS 27.3 (26C60), arm64",
+    "kernel": "Darwin 27.3.0",
+    "cpu": "Apple M3, 8 cores (4 performance / 4 efficiency)",
+    "ram_gib": 16,
+    "gpu": "Apple M3, 8 GPU cores, unified memory"
+  },
+  "graphics_runtime": {
+    "metal": "Metal 4 (Metal.framework, MetalKit.framework)",
+    "opengl": "OpenGL.framework present but deprecated by Apple; do not rely on it",
+    "vulkan": "not available natively",
+    "cuda": "not available",
+    "windowing": "Cocoa / AppKit (AppKit.framework), QuartzCore (CAMetalLayer)"
+  },
+  "display": {
+    "target": "main display, fullscreen",
+    "actual": "Resolution: 2560 x 1664 Retina"
+  },
+  "audio_runtime": {
+    "server": "CoreAudio",
+    "libraries": "AudioToolbox.framework, CoreAudio.framework (AudioQueue / AudioUnit)",
+    "default_output": "MacBook Air Speakers at 48000"
+  },
+  "native_executables": {
+    "format": "Mach-O 64-bit arm64",
+    "signing": "Apple Silicon requires a code signature; ad-hoc signing by ld or 'codesign -s -' is sufficient. Tool: /usr/bin/codesign",
+    "loader": "dyld; system frameworks resolved from the dyld shared cache"
+  },
+  "build_tools": {
+    "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "command_line_tools": "/Volumes/T7/Applications/Xcode.app/Contents/Developer",
+    "sdk": "macOS SDK 27.3",
+    "metal_compiler": "offline metal compiler available",
+    "make": "GNU Make 3.81",
+    "python": "Python 3.15.3",
+    "rust": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)",
+    "homebrew": "Homebrew 7.0.21 (install nothing without asking)",
+    "runtime_rule": "The executable may only use system frameworks that ship with macOS."
+  },
+  "limits": {
+    "development_time": "none",
+    "tokens_or_cost": "none",
+    "iterations": "none"
+  }
+}
