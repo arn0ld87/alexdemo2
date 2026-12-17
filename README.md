@@ -42,3 +42,11 @@ Alles folgt aus einer Tabelle von Ereignissen (Zeit, Schaft, Stärke, Ort): Was 
 | `src/debug.m` | nur im Debug-Ziel |
 
 Idee, Musik und Zeitplan stehen in [DIRECTION.md](DIRECTION.md), die Messwerte dieses Macs in [ENVIRONMENT.md](ENVIRONMENT.md).
+
+## Herkunft
+
+Prompt und Idee stammen von Cedric Mössner ([TheMorpheus407](https://github.com/TheMorpheus407)) aus dem [morphdemo-benchmark](https://github.com/TheMorpheus407/morphdemo-benchmark). `prompt.txt` ist von dort übernommen, `Spec.md` ist eine angepasste Fassung der dortigen `SPEC.md`.
+
+## Lizenz
+
+[MIT](LICENSE). Beide Namen im Lizenztext müssen bei jeder Weitergabe erhalten bleiben.
