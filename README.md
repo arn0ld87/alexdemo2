@@ -1,56 +1,62 @@
-# alexdemo-64k
+# Der fünfte Faden
 
-Echtzeit-Demo für macOS auf Apple Silicon, 62,5 Sekunden, Thema „From Noise to Order“. Ein loser Faden, ein Knäuel, ein Ruck, ein Gewölbe aus Saiten, ein Webstuhl ohne Webstuhl, ein Wort.
+![Titelgrafik zu Der fünfte Faden: Helle und krapprote Seidenfäden formen aus einem losen Knäuel ein Gewebe.](docs/der-fuenfte-faden.svg)
 
-Bild und Ton entstehen vollständig zur Laufzeit in einer einzigen ausführbaren Datei. Sie lädt nichts nach, öffnet keine Dateien und nutzt nur Frameworks von macOS.
+**From Noise to Order.** Ein loser Faden fängt Licht. Aus dem Knäuel wird ein Gewölbe aus Saiten, aus Saiten wird Stoff. Wenn nach 45 Sekunden der fehlende fünfte Ton erklingt, steht im Gewebe ein Wort: **Alex**.
 
-Größe: 137.648 Byte, signiert und ungepackt (gemessen am 17.12.2026, `make check` zeigt den aktuellen Wert). Die ursprüngliche Vorgabe von 64 KiB aus `Spec.md` gilt nicht mehr, der Name ist geblieben.
+**62,5 Sekunden · Apple Silicon · Metal + CoreAudio · Bild und Ton in Echtzeit**
+
+[Starten](#bauen-und-starten) · [Ablauf](#drei-phasen-ein-faden) · [Technik](#aufbau) · [Spezifikation](Spec.md)
+
+## Drei Phasen, ein Faden
+
+| Zeit | Bild und Ton |
+| :--- | :--- |
+| **00,0–20,0 s · Entstehung** | Ein Glanzlicht macht den ersten Faden sichtbar und hörbar. Eine Ratsche zieht das Knäuel straff, und aus einzelnen Klicks entsteht ein Puls. |
+| **20,0–45,0 s · Verwandlung** | Ein Ruck spannt die Fäden zum Gewölbe. Dann schießt ein roter Faden quer durchs Bild: Das Gewebe entsteht, der Rhythmus beschleunigt, und bei 42,5 s reißen Bild und Ton ab. |
+| **45,0–62,5 s · Auflösung** | Das zuvor ausgesparte Fis macht aus dem offenen Klang D-Dur. Licht fällt auf „Alex“. Am Ende bleibt wieder ein einzelner Faden, diesmal gespannt. |
+
+Die [Regiepartitur](DIRECTION.md) beschreibt Licht, Harmonie und Übergänge im Detail. Die Titelgrafik ist eine Illustration, kein Standbild aus der Demo.
 
 ## Bauen und starten
 
-Voraussetzung: Apple Silicon, Xcode oder die Command Line Tools.
+Voraussetzung für den Build: Mac mit Apple Silicon, macOS 15 oder neuer und Xcode oder die Command Line Tools.
 
 ```bash
+git clone https://github.com/arn0ld87/alexdemo2.git
+cd alexdemo2
 make
-```
-
-```bash
 ./alexdemo-64k
 ```
 
-Escape beendet die Demo jederzeit. Sonst endet sie von selbst.
+**Escape** beendet die Demo jederzeit. Sonst endet sie von selbst.
+
+Die Demo ist eine einzelne signierte Mach-O-Datei. Geometrie, Shader und Musik brauchen keine externen Produktionsdateien und keinen Netzwerkzugriff. `alexdemo-64k` ist weiterhin der Dateiname aus dem ursprünglichen Benchmark; **es gibt kein 64-KiB-Limit mehr**.
 
 | Ziel | Zweck |
-| --- | --- |
-| `make` | baut und signiert `alexdemo-64k` |
-| `make test` | prüft die Partitur gegen die Musikregeln aus `DIRECTION.md` |
-| `make check` | prüft Shader, Dateityp, Signatur und Bibliotheken |
-| `make debug` | baut `build/alexdemo-debug` mit WAV-Export, Einzelbildern, Sprung zu jeder Stelle und Zeitmessung, auf Wunsch unsichtbar (`--hidden --mute`) |
-| `make clean` | entfernt alles Gebaute |
+| :--- | :--- |
+| `make` | Baut und signiert `alexdemo-64k`. |
+| `make test` | Prüft die Partitur gegen die Musikregeln aus [DIRECTION.md](DIRECTION.md). |
+| `make check` | Prüft den Shader, zeigt Dateityp und Bibliotheken, verifiziert die Signatur und gibt die tatsächliche Dateigröße aus. Die Größenangabe ist kein Grenzwert. |
+| `make debug` | Baut `build/alexdemo-debug` mit WAV-Export, Einzelbildern, Zeitsprung und Zeitmessung. Für einen unsichtbaren, stummen Lauf gibt es `--hidden --mute`. |
+| `make clean` | Entfernt die erzeugten Dateien. |
 
 ## Aufbau
 
-Alles folgt aus einer Partitur. Ihre Ereignisse (Zeit, Schaft, Stärke, Ort) treiben Ton und Bild: Was klingt, bewegt sich, und was sich bewegt, klingt. Die Bildzeit kommt aus der Position der Audioausgabe, einschließlich Geräte- und Anzeigelatenz.
+**Eine Partitur, eine Uhr.** Zeit, Schaft, Stärke und Ort eines Ereignisses treiben Klang und Bewegung zugleich. Die Bildzeit folgt der Audioausgabe, einschließlich Geräte- und Anzeigelatenz.
 
-| Datei | Inhalt |
-| --- | --- |
-| `src/config.h` | Zeitraster und Parameter pro Bild, gemeinsam für C und Metal |
-| `src/score.c` | Partitur: 25 Takte bei 96 BPM, Ereignisse, Striche von Streichern und Bass, Spannungskurve, reine Stimmung |
-| `src/synth.c` | Synthesizer: gezupfte Saiten als Wellenleiter, gestrichene Saiten aus Wavetables, Bass, Webstuhl als modales Schlagwerk, Hall, Limiter |
-| `src/audio.c` | CoreAudio-Ausgabe, Uhr |
-| `src/stage.c` | Regie: Kamera, Licht, Webmuster mit dem Wort „Alex“ |
-| `src/shader.metal` | ein Grundelement, der Faden: Kurven, Seidenglanz, Unschärfe, Filmkurve |
-| `src/video.m` | Metal-Pipeline: 4× MSAA in HDR, Lichthof, Hochskalierung |
-| `src/main.m` | Fenster, Bildtakt, Escape, Laufzeit |
-| `src/debug.m` | nur im Debug-Ziel |
-| `tests/score_test.c` | Regeltest der Partitur |
+| Baustein | Aufgabe |
+| :--- | :--- |
+| [Partitur](src/score.c) | 25 Takte bei 96 BPM; musikalische Ereignisse, Streicher und Bass, Spannungskurve und reine Stimmung. |
+| [Synthese](src/synth.c) · [Audioausgabe](src/audio.c) | Gezupfte Wellenleiter, gestrichene Wavetables, modales Schlagwerk und Hall; CoreAudio liefert die Zeitbasis. |
+| [Regie](src/stage.c) · [Shader](src/shader.metal) | Kamera, Licht und Webmuster; der Seidenfaden als einziges grafisches Grundelement. |
+| [Video](src/video.m) · [Zeit- und Frameparameter](src/config.h) | Metal-Pipeline mit HDR, 4× MSAA, Lichthof und Hochskalierung. |
+| [Einstieg](src/main.m) · [Debug](src/debug.m) · [Partiturtest](tests/score_test.c) | Fenster und Laufzeit, Werkzeuge für Einzelbild und Audio sowie Tests der Musikregeln. |
 
-Idee, Musik und Zeitplan stehen in [DIRECTION.md](DIRECTION.md), die Begriffe in [CONTEXT.md](CONTEXT.md), die Messwerte dieses Macs in [ENVIRONMENT.md](ENVIRONMENT.md).
+[Begriffe](CONTEXT.md) · [Messwerte und Build-Umgebung](ENVIRONMENT.md)
 
-## Herkunft
+## Herkunft und Lizenz
 
-Prompt und Idee stammen von Cedric Mössner ([TheMorpheus407](https://github.com/TheMorpheus407)) aus dem [morphdemo-benchmark](https://github.com/TheMorpheus407/morphdemo-benchmark). `prompt.txt` ist von dort übernommen, `Spec.md` ist eine angepasste Fassung der dortigen `SPEC.md`.
+Die Benchmark-Aufgabe stammt von Cedric Mössner ([TheMorpheus407](https://github.com/TheMorpheus407)) aus dem [morphdemo-benchmark](https://github.com/TheMorpheus407/morphdemo-benchmark). [`prompt.txt`](prompt.txt) dokumentiert die Vorlage; [`Spec.md`](Spec.md) enthält die für dieses Repo gültige Fassung.
 
-## Lizenz
-
-[MIT](LICENSE). Beide Namen im Lizenztext müssen bei jeder Weitergabe erhalten bleiben.
+[MIT](LICENSE). Bei Weitergabe bleiben beide Urheberhinweise erhalten.
