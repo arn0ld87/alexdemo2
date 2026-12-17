@@ -4,6 +4,8 @@ Echtzeit-Demo für macOS auf Apple Silicon, 62,5 Sekunden, Thema „From Noise t
 
 Bild und Ton entstehen vollständig zur Laufzeit in einer einzigen ausführbaren Datei. Sie lädt nichts nach, öffnet keine Dateien und nutzt nur Frameworks von macOS.
 
+Größe: 137.648 Byte, signiert und ungepackt (gemessen am 17.12.2026, `make check` zeigt den aktuellen Wert). Die ursprüngliche Vorgabe von 64 KiB aus `Spec.md` gilt nicht mehr, der Name ist geblieben.
+
 ## Bauen und starten
 
 Voraussetzung: Apple Silicon, Xcode oder die Command Line Tools.

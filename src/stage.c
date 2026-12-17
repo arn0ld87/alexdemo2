@@ -256,10 +256,14 @@ Cast stage(double at, float width, float height, Frame *f)
             f->mask[i] = (VEC4){ 2, x, reach_of[which], reach_of[which] };
         }
     } else {
-        const float swap = t < 47.5f ? 0.5f : t < 50 ? 1 : t < 52.5f ? 0.45f : t < 55 ? ((int)((t - 52.5f) / 1.25f) % 2 ? 1 : 0) : 0.5f;
-        const float from = t < 47.5f ? 0.5f : t < 50 ? 0.5f : t < 52.5f ? 1 : t < 55 ? ((int)((t - 52.5f) / 1.25f) % 2 ? 0 : swap == 0 && t < 53.75f ? 0.45f : 1) : 1;
+        // Which thread system shines, 0 the warp, 1 the weft. Every change takes the first 0.32 s of its part.
+        static const struct { float until, from, to; } sheen[] = {
+            { 47.5f, 0.5f, 0.5f }, { 50, 0.5f, 1 }, { 52.5f, 1, 0.45f }, { 53.75f, 0.45f, 0 }, { 55, 0, 1 }, { 99, 1, 0.5f },
+        };
+        int part = 0;
+        while (t >= sheen[part].until) part++;
         const float turn = t < 52.5f || t >= 55 ? fmodf(t, BAR_SEC) : fmodf(t - 52.5f, 1.25f);
-        const float side = mixf(from, swap, smooth(0, 0.32f, turn));                 // 0: the warp shines, 1: the weft shines
+        const float side = mixf(sheen[part].from, sheen[part].to, smooth(0, 0.32f, turn));
         const float burst = 1.5f * expf(-(t - 45) * 5) + 0.6f * expf(-(t - 45) * 1.1f), last = smooth(55, 55.6f, t), out = 1 - smooth(57.5f, 58.9f, t);
         const bool  low  = t > 49.8f && t < 52.7f;
         const float near = near_cloth(t);
@@ -293,7 +297,7 @@ Cast stage(double at, float width, float height, Frame *f)
     }
 
     // Only what the camera can see.
-    if (t < 27.5f || t < 29) {
+    if (t < 29) {
         cast.warps = t < 5.5f ? 0 : t < 19 ? 780 : 1500, cast.warp_segments = t < 19 ? 400 : t < 20.5f ? 300 : 150;
         f->warp = (VEC4){ t < 19 ? -390 : -750, view.eye.y - 60, far_end, t < 20.5f ? 1.6f : 2.0f };
     } else {

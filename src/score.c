@@ -50,14 +50,13 @@ static float tuned(int shaft, int bar)
 
 float score_tension(float t)
 {
-    if (t < BAR(9)) {
+    if (t < JERK_SEC) {
         float tension = 0.0f;
         for (int i = 0; i < CLICKS && t > clicks[i]; i++)          // each click pulls, with a small bounce
             tension += pulls[i] * (1.0f - expf((clicks[i] - t) * 22.0f) * cosf((t - clicks[i]) * 40.0f));
         return tension;
     }
-    const float x = t - BAR(9);                                    // the jerk: 0.64 to 1 in 50 ms, overshoot, rest
-    return 1.0f - 0.36f * expf(-15.0f * x) * cosf(30.0f * x);
+    return JERK(t - JERK_SEC);
 }
 
 static void add(Kind kind, float time, int shaft, int octave, float strength, float place)

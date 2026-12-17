@@ -13,15 +13,32 @@
 #define LENGTH_SEC    (BARS * BAR_SEC)           // 62.5 s
 #define REVEAL_SEC    (18 * BAR_SEC)             // 45 s, the fifth thread: F sharp, light, the word
 
+#define JERK_SEC      (8 * BAR_SEC)              // 20 s, every thread snaps tight
+#define REVEAL_FROM   (REVEAL_SEC - 0.01f)       // the light of the reveal opens, in sound and picture alike
+#define REVEAL_TO     (REVEAL_SEC + 0.05f)
+
 #define COLUMNS       384                        // warp threads in the weaving draft
 #define ROWS          192                        // weft threads in the weaving draft
 
 #ifdef __METAL_VERSION__
 #define VEC4 float4
+#define EXP  exp
+#define COS  cos
 #else
 #include <simd/simd.h>
 #define VEC4 simd_float4
+#define EXP  expf
+#define COS  cosf
 #endif
+
+// Tension x seconds after the jerk: 0.64 to 1 in 50 ms, overshoot, rest.
+#define JERK(x) (1 - 0.36f * EXP(-15 * (x)) * COS(30 * (x)))
+
+enum { WARP, WEFT, SOLO };          // what a draw call of threads shows
+
+typedef struct {
+    unsigned int kind, segments, blurred;
+} Pass;
 
 // Everything the picture depends on at one moment. World units are thread spacings: x across the warp,
 // y along the warp, z towards the viewer of the finished cloth.

@@ -5,8 +5,6 @@ using namespace metal;
 
 constant float TAU = 6.28318530718;
 
-enum { WARP, WEFT, SOLO };
-
 static float  sq(float x)     { return x * x; }
 static float3 hash3(float n) { return fract(sin(n * float3(12.9898, 78.233, 37.719) + 0.17) * 43758.5453); }
 static float  hash1(float n) { return fract(sin(n * 91.3458 + 0.31) * 47453.5453); }
@@ -75,9 +73,9 @@ static Curve warp_curve(int i, float y, constant Frame &f, const device uchar *d
 
     // The jerk runs through the threads as a front, from left to right in 0.35 s.
     float tension = f.clock.y;
-    if (t >= 20 && t < 24) {
-        const float x = t - 20 - 0.35 * (sin(spot / 60) * 0.5 + 0.5);
-        tension = x < 0 ? 0.64 : 1 - 0.36 * exp(-15 * x) * cos(30 * x);
+    if (t >= JERK_SEC && t < 24) {
+        const float x = t - JERK_SEC - 0.35 * (sin(spot / 60) * 0.5 + 0.5);
+        tension = x < 0 ? 0.64 : JERK(x);
     }
     const float loose = tension < 1 ? pow(1 - tension, 1.12) : 0.4 * (1 - tension);
     c.p = float3(spot * mix(0.13, 1.0, smoothstep(0.05, 1.0, tension)), y, 0);
@@ -229,8 +227,6 @@ struct Thread {
     uint   kind [[flat]];
     uint   number [[flat]];
 };
-
-struct Pass { uint kind, segments, blurred; };
 
 static Curve curve(uint kind, int n, float s, constant Frame &f, const device uchar *draft)
 {
@@ -490,7 +486,7 @@ fragment float4 film_fragment(Raster in [[stage_in]], constant Frame &f [[buffer
     color *= 1 - 0.42 * smoothstep(0.35, 1.9, dot(edge, edge));
 
     // Film curve. Light above white of the desktop is kept for the resolution.
-    const float white = mix(1.0, f.clock.w, smoothstep(44.99, 45.05, t));
+    const float white = mix(1.0, f.clock.w, smoothstep(REVEAL_FROM, REVEAL_TO, t));
     color = white * (1 - exp(-color * (0.85 + 0.35 * color / (color + 0.35)) / white));
     color *= f.size.w * smoothstep(0.0, 0.4, t);
 

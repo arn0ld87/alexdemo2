@@ -16,8 +16,6 @@ extern const char shader_source[];
 #define SCALE   0.7485                          // 3420 x 2224 output: the scene is drawn with the 2560 x 1664 pixels of the panel
 #define LEVELS  6                               // halves of the halo
 
-typedef enum { WARP, WEFT, SOLO } Kind_;
-
 static id<MTLRenderPipelineState> sharp, blurred, lint, down, up, film;
 static id<MTLDepthStencilState>   writes, reads;
 static id<MTLBuffer>              weave;
@@ -54,6 +52,7 @@ NSString *video_init(id<MTLDevice> device)
     NSError           *error   = nil;
     MTLCompileOptions *options = [MTLCompileOptions new];
     options.languageVersion    = MTLLanguageVersion3_1;
+    options.mathMode           = MTLMathModeRelaxed;                  // the default may drop NaN, which thread_vertex uses to discard
     id<MTLLibrary> library = [device newLibraryWithSource:@(shader_source) options:options error:&error];
     if (!library) return error.localizedDescription;
     if (!(sharp   = pipeline(library, @"thread_vertex", @"sharp_fragment", HDR, true, REPLACE, &error)) ||
@@ -106,10 +105,10 @@ static void fullscreen(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState>
     [encoder endEncoding];
 }
 
-static void threads(id<MTLRenderCommandEncoder> encoder, Kind_ kind, int count, int segments, bool soft)
+static void threads(id<MTLRenderCommandEncoder> encoder, unsigned kind, int count, int segments, bool soft)
 {
     if (count <= 0) return;
-    const struct { uint32_t kind, segments, blurred; } pass = { kind, (uint32_t)segments, soft };
+    const Pass pass = { kind, (unsigned)segments, soft };
     [encoder setVertexBytes:&pass length:sizeof pass atIndex:1];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:(NSUInteger)(2 * segments + 2) instanceCount:(NSUInteger)count];
 }

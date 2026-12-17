@@ -28,7 +28,8 @@ static float    gain = 1.0f;
 
 static _Atomic double origin;                         // host time at which frame 0 reaches the device, 0 before the start
 static _Atomic bool   fade_request;
-static double         seconds_per_tick, latency, start_time;
+static _Atomic double latency;                        // written once by open_output() while the renderer already asks for the time
+static double         seconds_per_tick, start_time;
 static AudioUnit      unit;
 
 #ifdef DEBUG_BUILD
@@ -170,7 +171,7 @@ static void open_output(void)
         AudioUnitInitialize(unit))
         return;
 
-    latency = output_latency();
+    atomic_store_explicit(&latency, output_latency(), memory_order_relaxed);
     AudioOutputUnitStart(unit);
 }
 
@@ -185,7 +186,7 @@ void audio_start(void)
 double audio_time_at(double host)
 {
     const double zero = atomic_load_explicit(&origin, memory_order_acquire);
-    return zero == 0.0 ? -1.0 : host - zero - latency;
+    return zero == 0.0 ? -1.0 : host - zero - atomic_load_explicit(&latency, memory_order_relaxed);
 }
 
 void audio_fade_out(void) { atomic_store(&fade_request, true); }

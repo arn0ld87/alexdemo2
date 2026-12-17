@@ -511,7 +511,7 @@ static inline Stereo master_run(Stereo x)
 // MARK: score
 
 static uint32_t position;                                                      // runs ahead of the output by the limiter's delay
-static int      next_event, first_bow;
+static int      next_event;
 static float    direct;
 
 static void clear_direct(void)
@@ -563,7 +563,7 @@ static void trigger(const Event *e, float tension)
 void synth_init(void)
 {
     seed = 0x2545F491;
-    position = 0, next_event = 0, first_bow = 0;
+    position = 0, next_event = 0;
     for (int i = 0; i < SHAFTS; i++)
         for (int k = 0; k < 4; k++) strings[i][k].hz = ldexpf(D3, k - 1);
     bank_set(&body, body_modes), bank_set(&reed, reed_modes), bank_set(&treadle, treadle_modes);
@@ -596,7 +596,7 @@ void synth_render(float *out, uint32_t frames)
             rub_control(t, tension);
             room_control(t);
             air   = 0.2f + 0.9f * smooth(19.9f, 20.1f, t);
-            light = smooth(44.99f, 45.05f, t);
+            light = smooth(REVEAL_FROM, REVEAL_TO, t);
             // Two moments where every thread is held: the beat before the jerk, and the cut into the dark.
             direct = 1 - smooth(19.355f, 19.375f, t) * (1 - smooth(19.98f, 19.99f, t)) - smooth(42.47f, 42.485f, t) * (1 - smooth(42.49f, 42.495f, t));
             if (direct <= 0.0001f) clear_direct();
@@ -613,7 +613,7 @@ void synth_render(float *out, uint32_t frames)
         bus[STRINGS] = (pluck + bank_run(&body, pluck) * 0.18f) * direct;
 
         const float beat = (float)position / BEAT_FRAMES;
-        for (int i = first_bow; i < BOWS_COUNT; i++)
+        for (int i = 0; i < BOWS_COUNT; i++)
             if (beat >= bows[i].beat && beat < bows[i].beat + bows[i].beats + bows[i].release / BEAT_SEC) bus[BOWS] += bow_run(i);
         bus[BASS] = cord_run() * direct;
 
