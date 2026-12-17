@@ -22,7 +22,7 @@ Im Dunkeln fängt ein einzelner loser Seidenfaden Licht. Er gehört zu einem Kn�
 
 Der fünfte Faden ist also das Fis: die Durterz, der fünfte Teilton von D und der letzte fehlende Ton der D-Dur-Tonleiter. Er wird 45 Sekunden lang verweigert und kommt zusammen mit dem Namen. Form: 25 Takte, fünf mal fünf.
 
-**Eine Ereignistabelle** (Zeit, Schaft, Stärke, Ort) speist Synthesizer und Shader. Was klingt, bewegt sich, und was sich bewegt, klingt.
+**Eine Partitur** speist Synthesizer und Bild. Ihre Ereignisse (Zeit, Schaft, Stärke, Ort) treiben beides: Was klingt, bewegt sich, und was sich bewegt, klingt. Dazu kommen die Striche, also die gestrichenen Noten von Streichern und Bass mit Anfang und Dauer, und die Töne des Reibens. Die Regeln der Harmonie gelten für alles zusammen, `make test` prüft sie. Begriffe: [CONTEXT.md](CONTEXT.md).
 
 ## Bild
 

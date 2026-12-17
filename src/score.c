@@ -11,7 +11,7 @@ int   score_length;
 
 // Time, place, shaft. The first glint runs along the thread and plays the question of the piece: D A E B and a gap.
 static const float ticks[][3] = {
-    { 0.80f, -0.75f, 0 }, { 1.55f, -0.36f, 1 }, { 2.10f, 0.08f, 2 }, { 2.85f, 0.45f, 3 }, { 3.30f, 0.80f, 9 }, { 4.45f, -0.50f, 1 },
+    { 0.80f, -0.75f, 0 }, { 1.55f, -0.36f, 1 }, { 2.10f, 0.08f, 2 }, { 2.85f, 0.45f, 3 }, { 3.30f, 0.80f, GAP }, { 4.45f, -0.50f, 1 },
     { 4.90f, 0.32f, 2 },  { 5.75f, -0.15f, 0 }, { 6.10f, 0.66f, 3 }, { 6.95f, -0.82f, 2 }, { 7.20f, 0.22f, 1 }, { 7.95f, 0.52f, 3 },
     { 8.30f, -0.30f, 0 }, { 8.50f, 0.02f, 2 },  { 9.10f, -0.62f, 1 }, { 9.30f, 0.76f, 3 }, { 9.60f, 0.36f, 0 }, { 9.80f, -0.10f, 2 },
 };
@@ -23,13 +23,59 @@ static const float clicks[] = { 10.0f, 11.9f, 13.1f, 14.7f, 15.6f, 16.25f, 16.87
 static const float pulls[]  = { 0.10f, 0.09f, 0.09f, 0.08f, 0.07f, 0.05f, 0.04f, 0.04f, 0.04f, 0.04f };        // 0.64 in all
 #define CLICKS (int)(sizeof clicks / sizeof *clicks)
 
-int score_bar(float time)
+// The rows leave open what score_strokes() derives from the harmony.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wmissing-field-initializers"
+Bow bows[] = {
+    { 0, 30.96f, 1, .058f, -.2f, 3.2f, .02f, 900 },        { 0.8f, 30.16f, .5f, .050f, .1f, 3, .02f, 700 },                // loose, they converge
+    { 4, 26.96f, 1.5f, .060f, .3f, 5, .02f, 1000 },        { 8, 22.96f, 2.25f, .054f, -.5f, 5, .02f, 1300 },
+    { 14, 16.96f, 3.375f, .050f, .5f, 4, .02f, 1800 },     { 20, 10.96f, 4.5f, .046f, -.1f, 4, .02f, 2600 },
+    { 46, 6.2f, 1.125f, .050f, -.4f, 2.4f, .5f, 1500 }, { 48, 4.2f, 1.6875f, .042f, .4f, 1.8f, .5f, 1600 },                 // E
+    { 52, 4.1f, 1.5f, .058f, -.4f, .5f, .4f, 1800 },    { 52, 4.1f, 2.25f, .052f, .4f, .7f, .4f, 1900 },                    // A
+    { 56, 4.1f, 4/3.f, .064f, -.5f, .4f, .4f, 2100 },   { 56, 4.1f, 2, .058f, .1f, .5f, .4f, 2200 }, { 56, 4.1f, 10/3.f, .052f, .5f, .8f, .4f, 2500 },
+    { 60, 8, .75f, .085f, 0, 3.2f, .02f, 2600 },        { 60, 8, 1.5f, .075f, -.5f, 3.6f, .02f, 3400 }, { 60, 8, 2.25f, .070f, .5f, 4, .02f, 4200 },
+    { 60, 6.06f, 4, .090f, .1f, 2.6f, .08f, 5200 },     { 66, 2, 3.75f, .105f, .1f, .06f, .02f, 6800 },                     // D resolves to C sharp
+    { 63, 5, 4.5f, .062f, -.3f, 2.2f, .02f, 6800 },     { 65, 3, 6, .060f, .4f, 1.2f, .02f, 8200 },
+
+    { 72, 4.06f, 1, .085f, -.5f, .05f, .30f, 3000 },    { 72, 4.06f, 1.5f, .075f, .4f, .06f, .30f, 3200 }, { 72, 4.06f, 2, .070f, -.2f, .06f, .30f, 3600 },
+    { 72, 4.06f, 2.5f, .075f, .3f, .05f, .30f, 4000 },  { 72, 4.06f, 3, .060f, -.4f, .08f, .30f, 4200 },                   // D
+    { 76, 4.06f, 5/6.f, .085f, -.5f, .07f, .30f, 2800 },{ 76, 4.06f, 1.25f, .070f, .4f, .08f, .30f, 3200 }, { 76, 4.06f, 5/3.f, .070f, -.2f, .08f, .30f, 3600 },
+    { 76, 4.06f, 2, .065f, .3f, .08f, .30f, 3900 },     { 76, 4.06f, 2.5f, .065f, -.4f, .10f, .30f, 4200 },                // B minor
+    { 80, 4.06f, 2/3.f, .085f, -.5f, .07f, .30f, 2800 },{ 80, 4.06f, 1, .075f, .4f, .08f, .30f, 3200 }, { 80, 4.06f, 5/3.f, .075f, -.2f, .08f, .30f, 3800 },
+    { 80, 4.06f, 2, .070f, .3f, .08f, .30f, 4100 },     { 80, 4.06f, 8/3.f, .070f, -.4f, .10f, .30f, 4500 },               // G
+    { 84, 4.06f, .75f, .085f, -.5f, .07f, .30f, 3000 }, { 84, 4.06f, 1.125f, .080f, .4f, .08f, .30f, 3400 }, { 84, 4.06f, 1.5f, .075f, -.2f, .08f, .30f, 3900 },
+    { 84, 4.06f, 2.25f, .075f, .3f, .08f, .30f, 4300 }, { 84, 4.06f, 3, .070f, -.4f, .10f, .30f, 4800 },                   // A
+    { 88, 4.6f, 1, .095f, -.5f, .06f, 1.3f, 3200 },     { 88, 4.6f, 1.5f, .080f, .4f, .07f, 1.3f, 3500 }, { 88, 4.6f, 2, .080f, -.2f, .07f, 1.4f, 4000 },
+    { 88, 4.6f, 2.5f, .085f, .3f, .07f, 1.5f, 4400 },   { 88, 4.6f, 3, .070f, -.4f, .08f, 1.5f, 4800 }, { 88, 4.6f, 5, .060f, .2f, .10f, 1.6f, 5600 },
+
+    { 72, 2.1f, 5, .170f, 0, .035f, .16f, 6200 },       { 72, 2.1f, 2.5f, .120f, .1f, .04f, .16f, 4600 },                  // F#
+    { 74, 2.1f, 4.5f, .150f, 0, .07f, .16f, 5600 },     { 74, 2.1f, 2.25f, .110f, .1f, .07f, .16f, 4400 },                 // E
+    { 76, 2.1f, 4, .155f, 0, .07f, .16f, 5600 },        { 76, 2.1f, 2, .110f, .1f, .07f, .16f, 4400 },                     // D
+    { 78, 2.1f, 5, .165f, 0, .06f, .16f, 6400 },        { 78, 2.1f, 2.5f, .115f, .1f, .07f, .16f, 4800 },                  // F#
+    { 80, 2.1f, 20/3.f, .150f, 0, .05f, .16f, 7400 },   { 80, 2.1f, 10/3.f, .150f, .1f, .05f, .16f, 5600 },                // B
+    { 82, 2.1f, 6, .140f, 0, .07f, .16f, 7000 },        { 82, 2.1f, 3, .140f, .1f, .07f, .16f, 5400 },                     // A
+    { 84, 2.1f, 8, .135f, 0, .06f, .16f, 8200 },        { 84, 2.1f, 4, .165f, .1f, .06f, .16f, 6200 },                     // D
+    { 86, 2.1f, 7.5f, .135f, 0, .06f, .16f, 8200 },     { 86, 2.1f, 3.75f, .165f, .1f, .06f, .16f, 6200 },                 // C#
+    { 88, 4.7f, 8, .130f, 0, .06f, 1.5f, 8600 },        { 88, 4.7f, 4, .170f, .1f, .06f, 1.6f, 6600 },                     // D
+};
+Cord cords[] = {
+    { 32, 7.6f, 1 }, { 40, 3.8f, .85f },
+    { 44, 1.4f, .8f }, { 45.5f, 1.4f, .62f }, { 47, .9f, .6f }, { 48, 1.4f, .8f }, { 49.5f, 1.4f, .65f }, { 51, .9f, .65f },
+    { 52, 1.4f, .85f }, { 53.5f, 1.4f, .68f }, { 55, .9f, .68f }, { 56, 1.4f, .88f }, { 57.5f, 1.4f, .72f }, { 59, .9f, .72f },
+    { 60, 7.9f, .8f },
+    { 72, 3.9f, 1.1f }, { 76, 1.4f, 1 }, { 77.5f, 1.4f, .8f }, { 79, .9f, .75f }, { 80, 1.4f, 1 }, { 81.5f, 1.4f, .8f }, { 83, .9f, .75f },
+    { 84, 1.4f, 1 }, { 85.5f, 1.4f, .85f }, { 87, .9f, .8f }, { 88, 5, 1.1f },
+};
+#pragma clang diagnostic pop
+static_assert(sizeof bows / sizeof *bows == BOW_COUNT && sizeof cords / sizeof *cords == CORD_COUNT);
+
+static int score_bar(float time)
 {
     const int bar = (int)(time / BAR_SEC) + 1;
     return bar < 1 ? 1 : bar > BARS ? BARS : bar;
 }
 
-float score_root(int bar)
+static float score_root(int bar)                                  // bass note
 {
     switch (bar) {
         case 11: case 15: case 21: return 1.0f / 3.0f;             // G1
@@ -46,6 +92,16 @@ static float tuned(int shaft, int bar)
     static const float open[SHAFTS] = { 1.0f, 1.5f, 2.25f, 27.0f / 8.0f, 5.0f };
     const bool third = bar == 11 || bar == 15 || bar >= 18 ? bar != 22 && bar != 18 : false;
     return shaft == 3 && third ? 10.0f / 3.0f : open[shaft];
+}
+
+// The fifth partial of D is the F sharp, so it stays out until the reveal. Over G it is a B, a warm hint that may be heard.
+static void score_strokes(void)
+{
+    for (int i = 0; i < BOW_COUNT; i++) bows[i].fifth = bows[i].beat * BEAT_SEC >= REVEAL_SEC;
+    for (int i = 0; i < CORD_COUNT; i++) {
+        cords[i].ratio = score_root(score_bar(cords[i].beat * BEAT_SEC));
+        cords[i].fifth = cords[i].beat * BEAT_SEC >= REVEAL_SEC || cords[i].ratio == 1.0f / 3.0f;
+    }
 }
 
 float score_tension(float t)
@@ -65,7 +121,8 @@ static void add(Kind kind, float time, int shaft, int octave, float strength, fl
     const int bar = score_bar(time + 0.001f);
     score[score_length++] = (Event){ .time = time, .strength = strength, .place = place, .kind = (uint8_t)kind,
                                      .shaft = (uint8_t)shaft, .octave = (int8_t)octave,
-                                     .ratio = kind == PARTIAL ? (float)shaft : ldexpf(tuned(shaft % SHAFTS, bar), octave) };
+                                     .fifth = kind == PLUCK && time >= REVEAL_SEC && shaft % 2 == 0,
+                                     .ratio = kind == PARTIAL ? (float)shaft : shaft == GAP ? 0 : ldexpf(tuned(shaft, bar), octave) };
 }
 
 // Small deviations in time and strength that repeat in every run. Nobody plucks like a machine.
@@ -105,6 +162,7 @@ void score_init(void)
 {
     const float eighth = BEAT_SEC / 2, sixteenth = BEAT_SEC / 4;
     score_length = 0;
+    score_strokes();
 
     // 1 Emergence: glints, slack strings, the ratchet that finds the pulse.
     for (size_t i = 0; i < sizeof ticks / sizeof *ticks; i++) add(TICK, ticks[i][0], (int)ticks[i][2], 2, 0.6f + 0.3f * human((int)i), ticks[i][1]);
@@ -128,7 +186,7 @@ void score_init(void)
         const float bar = BAR(9 + b);
         for (int k = b ? 0 : 1; k < 4; k++) pluck(bar + (float)k * eighth, k, 0, 0.62f + 0.06f * (float)k);
         if (b) pluck(bar, 0, -1, 0.6f);
-        add(TICK, bar + 4 * eighth, 9, 0, 0.5f, 0);                                                          // the gap is heard: a string that does not speak
+        add(TICK, bar + 4 * eighth, GAP, 0, 0.5f, 0);                                                          // the gap is heard: a string that does not speak
         for (int k = 0; k < 3; k++) pluck(bar + (float)(5 + k) * eighth, answer[b][k][0], answer[b][k][1], 0.40f + 0.05f * (float)(k + b));
     }
 

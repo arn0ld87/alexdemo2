@@ -30,6 +30,9 @@ jobs:
       - name: Install the Metal toolchain if it is missing
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
+      - name: Check the score against its rules
+        run: make test CC="$STRICT_CC"
+
       - name: Build the demo, validate shader and signature
         run: make check CC="$STRICT_CC"
 

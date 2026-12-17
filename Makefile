@@ -1,5 +1,6 @@
 # make          build the demo: ./alexdemo-64k
 # make debug    build ./build/alexdemo-debug from the same source, with offline rendering, seek and time log
+# make test     check the score against the rules of DIRECTION.md
 # make check    validate the shader offline and check the finished binary
 # make clean    remove everything that was built
 
@@ -37,6 +38,13 @@ build/shader.metal: src/config.h src/shader.metal
 build/ship/video.m.o build/debug/video.m.o: build/shader.metal
 build/ship/synth.c.o build/debug/synth.c.o: CFLAGS += -O3 -ffast-math
 
+test: build/score-test
+	build/score-test
+
+build/score-test: tests/score_test.c src/score.c $(HEADERS) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) tests/score_test.c src/score.c -o $@
+
 check: $(DEMO) build/shader.metal
 	xcrun metal -std=metal3.1 -Wall -Wextra -c build/shader.metal -o build/shader.air
 	file $(DEMO)
@@ -47,4 +55,4 @@ check: $(DEMO) build/shader.metal
 clean:
 	rm -rf build $(DEMO)
 
-.PHONY: debug check clean
+.PHONY: debug test check clean

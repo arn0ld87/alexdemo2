@@ -86,8 +86,7 @@ static void string_pluck(String *s, const Event *e, float tension)
 {
     static float burst[LINE];
     const int   period = (int)s->delay[0];
-    const bool  open   = e->time >= REVEAL_SEC && e->shaft % 2 == 0;
-    const int   comb   = (int)((float)period * (open ? 0.13f : 0.2f));                  // 1/5 silences the fifth partial
+    const int   comb   = (int)((float)period * (e->fifth ? 0.13f : 0.2f));                  // 1/5 silences the fifth partial
     const float width  = (0.00010f + 0.00036f * (1 - e->strength) + 0.0016f * (1 - smooth(0.3f, 1, tension))) * RATE;
     float       low    = 0;
     for (int n = 0; n < period; n++) {                                                  // finger pulse and skin noise
@@ -174,49 +173,13 @@ static void hit(Bank *bank, float place, float gain, float width_ms, float noise
 
 #define TABLE   2048
 #define PLAYERS 7
-typedef struct { float beat, beats, ratio, level, place, attack, release, bright; } Bow;
 
-// Beats count from 0. Attack and release in seconds, brightness in Hz.
-static const Bow bows[] = {
-    { 0, 30.96f, 1, .058f, -.2f, 3.2f, .02f, 900 },        { 0.8f, 30.16f, .5f, .050f, .1f, 3, .02f, 700 },                // loose, they converge
-    { 4, 26.96f, 1.5f, .060f, .3f, 5, .02f, 1000 },        { 8, 22.96f, 2.25f, .054f, -.5f, 5, .02f, 1300 },
-    { 14, 16.96f, 3.375f, .050f, .5f, 4, .02f, 1800 },     { 20, 10.96f, 4.5f, .046f, -.1f, 4, .02f, 2600 },
-    { 46, 6.2f, 1.125f, .050f, -.4f, 2.4f, .5f, 1500 }, { 48, 4.2f, 1.6875f, .042f, .4f, 1.8f, .5f, 1600 },                 // E
-    { 52, 4.1f, 1.5f, .058f, -.4f, .5f, .4f, 1800 },    { 52, 4.1f, 2.25f, .052f, .4f, .7f, .4f, 1900 },                    // A
-    { 56, 4.1f, 4/3.f, .064f, -.5f, .4f, .4f, 2100 },   { 56, 4.1f, 2, .058f, .1f, .5f, .4f, 2200 }, { 56, 4.1f, 10/3.f, .052f, .5f, .8f, .4f, 2500 },
-    { 60, 8, .75f, .085f, 0, 3.2f, .02f, 2600 },        { 60, 8, 1.5f, .075f, -.5f, 3.6f, .02f, 3400 }, { 60, 8, 2.25f, .070f, .5f, 4, .02f, 4200 },
-    { 60, 6.06f, 4, .090f, .1f, 2.6f, .08f, 5200 },     { 66, 2, 3.75f, .105f, .1f, .06f, .02f, 6800 },                     // D resolves to C sharp
-    { 63, 5, 4.5f, .062f, -.3f, 2.2f, .02f, 6800 },     { 65, 3, 6, .060f, .4f, 1.2f, .02f, 8200 },
-
-    { 72, 4.06f, 1, .085f, -.5f, .05f, .30f, 3000 },    { 72, 4.06f, 1.5f, .075f, .4f, .06f, .30f, 3200 }, { 72, 4.06f, 2, .070f, -.2f, .06f, .30f, 3600 },
-    { 72, 4.06f, 2.5f, .075f, .3f, .05f, .30f, 4000 },  { 72, 4.06f, 3, .060f, -.4f, .08f, .30f, 4200 },                   // D
-    { 76, 4.06f, 5/6.f, .085f, -.5f, .07f, .30f, 2800 },{ 76, 4.06f, 1.25f, .070f, .4f, .08f, .30f, 3200 }, { 76, 4.06f, 5/3.f, .070f, -.2f, .08f, .30f, 3600 },
-    { 76, 4.06f, 2, .065f, .3f, .08f, .30f, 3900 },     { 76, 4.06f, 2.5f, .065f, -.4f, .10f, .30f, 4200 },                // B minor
-    { 80, 4.06f, 2/3.f, .085f, -.5f, .07f, .30f, 2800 },{ 80, 4.06f, 1, .075f, .4f, .08f, .30f, 3200 }, { 80, 4.06f, 5/3.f, .075f, -.2f, .08f, .30f, 3800 },
-    { 80, 4.06f, 2, .070f, .3f, .08f, .30f, 4100 },     { 80, 4.06f, 8/3.f, .070f, -.4f, .10f, .30f, 4500 },               // G
-    { 84, 4.06f, .75f, .085f, -.5f, .07f, .30f, 3000 }, { 84, 4.06f, 1.125f, .080f, .4f, .08f, .30f, 3400 }, { 84, 4.06f, 1.5f, .075f, -.2f, .08f, .30f, 3900 },
-    { 84, 4.06f, 2.25f, .075f, .3f, .08f, .30f, 4300 }, { 84, 4.06f, 3, .070f, -.4f, .10f, .30f, 4800 },                   // A
-    { 88, 4.6f, 1, .095f, -.5f, .06f, 1.3f, 3200 },     { 88, 4.6f, 1.5f, .080f, .4f, .07f, 1.3f, 3500 }, { 88, 4.6f, 2, .080f, -.2f, .07f, 1.4f, 4000 },
-    { 88, 4.6f, 2.5f, .085f, .3f, .07f, 1.5f, 4400 },   { 88, 4.6f, 3, .070f, -.4f, .08f, 1.5f, 4800 }, { 88, 4.6f, 5, .060f, .2f, .10f, 1.6f, 5600 },
-
-    { 72, 2.1f, 5, .170f, 0, .035f, .16f, 6200 },       { 72, 2.1f, 2.5f, .120f, .1f, .04f, .16f, 4600 },                  // F#
-    { 74, 2.1f, 4.5f, .150f, 0, .07f, .16f, 5600 },     { 74, 2.1f, 2.25f, .110f, .1f, .07f, .16f, 4400 },                 // E
-    { 76, 2.1f, 4, .155f, 0, .07f, .16f, 5600 },        { 76, 2.1f, 2, .110f, .1f, .07f, .16f, 4400 },                     // D
-    { 78, 2.1f, 5, .165f, 0, .06f, .16f, 6400 },        { 78, 2.1f, 2.5f, .115f, .1f, .07f, .16f, 4800 },                  // F#
-    { 80, 2.1f, 20/3.f, .150f, 0, .05f, .16f, 7400 },   { 80, 2.1f, 10/3.f, .150f, .1f, .05f, .16f, 5600 },                // B
-    { 82, 2.1f, 6, .140f, 0, .07f, .16f, 7000 },        { 82, 2.1f, 3, .140f, .1f, .07f, .16f, 5400 },                     // A
-    { 84, 2.1f, 8, .135f, 0, .06f, .16f, 8200 },        { 84, 2.1f, 4, .165f, .1f, .06f, .16f, 6200 },                     // D
-    { 86, 2.1f, 7.5f, .135f, 0, .06f, .16f, 8200 },     { 86, 2.1f, 3.75f, .165f, .1f, .06f, .16f, 6200 },                 // C#
-    { 88, 4.7f, 8, .130f, 0, .06f, 1.5f, 8600 },        { 88, 4.7f, 4, .170f, .1f, .06f, 1.6f, 6600 },                     // D
-};
-#define BOWS_COUNT (int)(sizeof bows / sizeof *bows)
-
-static float tables[BOWS_COUNT][TABLE + 1];
+static float tables[BOW_COUNT][TABLE + 1];
 typedef struct { float phase[PLAYERS], step[PLAYERS], rate[PLAYERS]; Stereo side[PLAYERS], low1, low2, air; float envelope; } Bowing;
-static Bowing bowing[BOWS_COUNT];
+static Bowing bowing[BOW_COUNT];
 static float  pull;                            // the tension as the bows follow it, with a short slide
 
-// Spectrum of one bowed string: a saw shaped by the wooden body, without the fifth partial before the reveal.
+// Spectrum of one bowed string: a saw shaped by the wooden body, with or without the fifth partial.
 static void build_table(float *table, float hz, float tilt, bool fifth, const float *partials)
 {
     memset(table, 0, (TABLE + 1) * sizeof *table);
@@ -291,32 +254,21 @@ static inline Stereo bow_run(int index)
 
 // MARK: bass, the thick cord
 
-typedef struct { float beat, beats, level; } Cord;
-static const Cord cords[] = {
-    { 32, 7.6f, 1 }, { 40, 3.8f, .85f },
-    { 44, 1.4f, .8f }, { 45.5f, 1.4f, .62f }, { 47, .9f, .6f }, { 48, 1.4f, .8f }, { 49.5f, 1.4f, .65f }, { 51, .9f, .65f },
-    { 52, 1.4f, .85f }, { 53.5f, 1.4f, .68f }, { 55, .9f, .68f }, { 56, 1.4f, .88f }, { 57.5f, 1.4f, .72f }, { 59, .9f, .72f },
-    { 60, 7.9f, .8f },
-    { 72, 3.9f, 1.1f }, { 76, 1.4f, 1 }, { 77.5f, 1.4f, .8f }, { 79, .9f, .75f }, { 80, 1.4f, 1 }, { 81.5f, 1.4f, .8f }, { 83, .9f, .75f },
-    { 84, 1.4f, 1 }, { 85.5f, 1.4f, .85f }, { 87, .9f, .8f }, { 88, 5, 1.1f },
-};
-#define CORDS (int)(sizeof cords / sizeof *cords)
 static float cord_tables[2][TABLE + 1];
 static float cord_gain, cord_step, cord_phase, cord_low, cord_cut, cord_aim;
 static const float *cord_table = cord_tables[0];
 
 static void cord_control(float beat)
 {
-    int i = CORDS - 1;
+    int i = CORD_COUNT - 1;
     while (i >= 0 && cords[i].beat > beat) i--;
     const float age = i < 0 ? 0 : (beat - cords[i].beat) * BEAT_SEC, length = i < 0 ? 0 : cords[i].beats * BEAT_SEC;
     const bool  on  = i >= 0 && age < length;
     cord_aim = on ? cords[i].level * (0.62f + 0.38f * expf(-age * 5)) : 0;
     cord_cut = 1 - expf(-TAU * (520 + 2400 * expf(-age * 9)) / RATE);
     if (!on) return;
-    const int bar = (int)cords[i].beat / 4 + 1;
-    cord_step  = score_root(bar) * D3 / RATE;
-    cord_table = cord_tables[bar >= 19 || score_root(bar) < 0.34f];            // no F# before the reveal, but a warm B over G
+    cord_step  = cords[i].ratio * D3 / RATE;
+    cord_table = cord_tables[cords[i].fifth];
 }
 
 static inline float cord_run(void)
@@ -333,7 +285,6 @@ static inline float cord_run(void)
 
 // MARK: silk on silk, a noise that turns into strings as its resonances narrow
 
-#define RUBS 8
 static Stereo rub_a[RUBS], rub_b[RUBS];
 static float  rub_g[RUBS], rub_k[RUBS], rub_level[RUBS], rub_gain, rub_base, stroke, stroke_aim, grain;
 
@@ -343,10 +294,9 @@ static void rub_control(float t, float tension)
                                      { 20.6f, 7 }, { 30, 6 }, { 37.5f, 9 }, { 42.4f, 24 }, { 42.49f, 0 }, { 45, 0 }, { 45.2f, 9 },
                                      { 56, 9 }, { 58.5f, 4 }, { 60, 1 }, { 61, 0 }, { 99, 0 } };
     static const float cloth[RUBS]  = { 260, 410, 640, 930, 1350, 1900, 2600, 3500 };
-    static const float string[RUBS] = { 1, 1.5f, 2, 2.25f, 3, 4.5f, 4, 6 };
     const float order = smooth(6, 20, t), q = 0.9f * powf(190, order);
     for (int i = 0; i < RUBS; i++) {
-        const float ratio = t >= REVEAL_SEC && i == 5 ? 5 : string[i];
+        const float ratio = score_rub(i, t);
         const float hz    = cloth[i] * powf(ratio * D3 * sqrtf(fmaxf(tension, 0.25f)) / cloth[i], order);
         rub_g[i]     = tanf((float)M_PI * hz / RATE);
         rub_k[i]     = 1 / q;
@@ -527,7 +477,7 @@ static void trigger(const Event *e, float tension)
     switch ((Kind)e->kind) {
         case TICK:
             hit(&glint, e->place, 0.018f * e->strength, 0.10f, 0.2f, 1.5f, 0);
-            if (e->shaft < SHAFTS) tone(e->ratio * D3 * pitch_of(tension) * (1 + 0.008f * white()), 0.62f * e->strength, 1.7f, e->place);
+            if (e->shaft != GAP) tone(e->ratio * D3 * pitch_of(tension) * (1 + 0.008f * white()), 0.62f * e->strength, 1.7f, e->place);
             stroke_aim += 0.9f * e->strength;
             break;
         case RATCHET:
@@ -568,8 +518,8 @@ void synth_init(void)
         for (int k = 0; k < 4; k++) strings[i][k].hz = ldexpf(D3, k - 1);
     bank_set(&body, body_modes), bank_set(&reed, reed_modes), bank_set(&treadle, treadle_modes);
     bank_set(&pawl, pawl_modes), bank_set(&glint, glint_modes);
-    for (int i = 0; i < BOWS_COUNT; i++) {
-        build_table(tables[i], bows[i].ratio * D3, 0.92f, bows[i].beat >= 72, NULL);
+    for (int i = 0; i < BOW_COUNT; i++) {
+        build_table(tables[i], bows[i].ratio * D3, 0.92f, bows[i].fifth, NULL);
         bow_start(i);
     }
     static const float partials[16] = { .80f, 1, .86f, .62f, .50f, .42f, .30f, .24f, .17f, .13f, .10f, .08f, .06f, .05f, .04f, .03f };
@@ -591,7 +541,7 @@ void synth_render(float *out, uint32_t frames)
             const float tension = score_tension(t), beat = t / BEAT_SEC;
             pull += 0.012f * (tension - pull);
             if (t < 21) for (int i = 0; i < SHAFTS; i++) for (int k = 0; k < 4; k++) string_tune(&strings[i][k], tension);
-            for (int i = 0; i < BOWS_COUNT; i++) if (beat >= bows[i].beat && beat < bows[i].beat + bows[i].beats + 4) bow_control(i, (beat - bows[i].beat) * BEAT_SEC);
+            for (int i = 0; i < BOW_COUNT; i++) if (beat >= bows[i].beat && beat < bows[i].beat + bows[i].beats + 4) bow_control(i, (beat - bows[i].beat) * BEAT_SEC);
             cord_control(beat);
             rub_control(t, tension);
             room_control(t);
@@ -613,7 +563,7 @@ void synth_render(float *out, uint32_t frames)
         bus[STRINGS] = (pluck + bank_run(&body, pluck) * 0.18f) * direct;
 
         const float beat = (float)position / BEAT_FRAMES;
-        for (int i = 0; i < BOWS_COUNT; i++)
+        for (int i = 0; i < BOW_COUNT; i++)
             if (beat >= bows[i].beat && beat < bows[i].beat + bows[i].beats + bows[i].release / BEAT_SEC) bus[BOWS] += bow_run(i);
         bus[BASS] = cord_run() * direct;
 
