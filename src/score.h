@@ -35,10 +35,10 @@ typedef struct {
 
 #define SCORE_MAX 1024
 
-extern Event score[SCORE_MAX];    // sorted by time
+extern const Event *const score;    // sorted by time
 extern int   score_length;
 
-void  score_init(void);
+void  score_init(void);          // call once before starting workers, then all readers see immutable notes
 float score_tension(float time);  // 0 slack, 1 in tune. Pitch follows its square root, as on a real string.
 
 // Strokes. Beats count from 0, the pitch is relative to D3. `fifth`: may the fifth partial sound?
@@ -58,8 +58,8 @@ typedef struct {
 #define BOW_COUNT  64
 #define CORD_COUNT 26
 
-extern Bow  bows[BOW_COUNT];      // the order is part of the sound: the players drift by their number
-extern Cord cords[CORD_COUNT];    // the bass, one note at a time, sorted by beat
+extern const Bow *const bows;      // the order is part of the sound: the players drift by their number
+extern const Cord *const cords;    // the bass, one note at a time, sorted by beat
 
 // Silk on silk turns into these strings as its resonances narrow. Pitch relative to D3.
 #define RUBS 8

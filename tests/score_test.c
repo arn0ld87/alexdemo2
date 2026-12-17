@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 enum { D = 0, E = 2, F_SHARP = 4, G = 5, B = 9, C_SHARP = 11 };          // semitones above D
 
@@ -53,7 +54,7 @@ static void check_b(const char *who, float from, float to, float ratio)
     if (!fifth && !third) fail("%s plays a B that is neither the fifth of E nor the third of G at %.3f s", who, from);
     for (int i = 0; i < CORD_COUNT; i++) {                        // a bass note rules until the next one
         const float start = cords[i].beat * BEAT_SEC, end = i + 1 < CORD_COUNT ? cords[i + 1].beat * BEAT_SEC : LENGTH_SEC;
-        if (start > to || end <= from) continue;
+        if ((from == to ? start > from : start >= to) || end <= from) continue;
         const int bass = note_of(cords[i].ratio);
         if ((bass == E && !fifth) || (bass == G && !third)) fail("%s plays a B out of tune with the bass at %.3f s", who, from);
     }
@@ -101,14 +102,44 @@ static void check_events(void)
     }
 }
 
+// Ties are not encoded as voice IDs. Require a D still held at the same
+// stereo position and octave for each resolving bow, without relying on row order.
+static unsigned resolutions(const Bow *notes)
+{
+    unsigned mask = 0;
+    for (int i = 0; i < BOW_COUNT; i++) {
+        const Bow *c = &notes[i];
+        if (note_of(c->ratio) != C_SHARP) continue;
+        bool resolved = false;
+        for (int j = 0; j < BOW_COUNT; j++) {
+            const Bow *d = &notes[j];
+            if (d->beat < c->beat && d->beat + d->beats >= c->beat && d->place == c->place &&
+                note_of(d->ratio) == D && fabsf(d->ratio * 15 - c->ratio * 16) < 0.001f)
+                resolved = true;
+        }
+        if (!resolved) return 0;
+        mask |= c->beat == 66 ? 1u : c->beat == 86 ? 2u : 0u;
+    }
+    return mask;
+}
+
 static void check_strokes(void)
 {
+    if (resolutions(bows) != 3) fail("missing D to C sharp resolution at 41.25 or 53.75 s");
+    Bow copy[BOW_COUNT];
+    for (unsigned remove = 1; remove <= 3; remove++) {
+        memcpy(copy, bows, sizeof copy);
+        for (int i = 0; i < BOW_COUNT; i++)
+            if (note_of(copy[i].ratio) == C_SHARP && (remove & (copy[i].beat == 66 ? 1u : 2u))) copy[i].ratio = 4;
+        if (resolutions(copy) != (3u ^ remove)) fail("undetected C sharp mutation %u", remove);
+    }
     for (int i = 0; i < BOW_COUNT; i++) {
         const Bow  *b    = &bows[i];
         const float from = b->beat * BEAT_SEC, to = from + b->beats * BEAT_SEC + b->release;
         if (!(from >= 0 && b->beats > 0 && to <= LENGTH_SEC)) fail("bow %d lies outside of the piece: %.3f to %.3f s", i, from, to);
         if (!(b->level > 0 && b->attack > 0 && b->release > 0 && b->bright > 0 && fabsf(b->place) <= 1)) fail("bow %d has a value out of range", i);
-        check_note("a bow", from, from, b->ratio, b->fifth);
+        // Harmony governs the held interval [on, off), not the release tail.
+        check_note("a bow", from, from + b->beats * BEAT_SEC, b->ratio, b->fifth);
     }
     for (int i = 0; i < CORD_COUNT; i++) {
         const Cord *c    = &cords[i];

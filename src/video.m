@@ -16,10 +16,30 @@ extern const char shader_source[];
 #define SCALE   0.7485                          // 3420 x 2224 output: the scene is drawn with the 2560 x 1664 pixels of the panel
 #define LEVELS  6                               // halves of the halo
 
-static id<MTLRenderPipelineState> sharp, blurred, lint, down, up, film;
-static id<MTLDepthStencilState>   writes, reads;
-static id<MTLBuffer>              weave;
-static id<MTLTexture>             color, depth, picture, front, halo[LEVELS];
+typedef struct {
+    id<MTLRenderPipelineState> sharp, blurred, lint, down, up, film;
+    id<MTLDepthStencilState> writes, reads;
+    id<MTLBuffer> weave;
+} Pipelines;
+static Pipelines states;
+
+// Single owner (renderer or offline caller). ARC releases partially allocated sets.
+typedef struct {
+    id<MTLTexture> color, depth, picture, front, halo[LEVELS];
+} Targets;
+static Targets targets;
+static Frame current;                 // valid between a successful scene and its film
+static bool sceneReady;
+
+#ifdef DEBUG_BUILD
+static bool fail_at(const char *step)
+{
+    const char *fault = getenv("ALEX_VIDEO_FAULT");
+    return fault && !strcmp(step, fault);
+}
+#else
+#define fail_at(step) false
+#endif
 
 typedef enum { REPLACE, OVER, ADD } Blend;
 
@@ -29,6 +49,7 @@ static id<MTLRenderPipelineState> pipeline(id<MTLLibrary> library, NSString *ver
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction   = [library newFunctionWithName:vertex];
     d.fragmentFunction = [library newFunctionWithName:fragment];
+    if (!d.vertexFunction || !d.fragmentFunction) return nil;
     MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[0];
     c.pixelFormat = format;
     if (scene) {
@@ -45,29 +66,35 @@ static id<MTLRenderPipelineState> pipeline(id<MTLLibrary> library, NSString *ver
 
 NSString *video_init(id<MTLDevice> device)
 {
-    if (!score_length) score_init();
+    Pipelines next = {0};
+    sceneReady = false;
+    if (!device || ![device supportsTextureSampleCount:SAMPLES]) return @"no Metal device with 4x MSAA";
     stage_init();
-    weave = [device newBufferWithBytes:draft length:sizeof draft options:MTLResourceStorageModeShared];
+    next.weave = [device newBufferWithBytes:draft length:sizeof draft options:MTLResourceStorageModeShared];
 
+    if (!next.weave || fail_at("weave")) return @"cannot allocate weaving draft";
     NSError           *error   = nil;
     MTLCompileOptions *options = [MTLCompileOptions new];
     options.languageVersion    = MTLLanguageVersion3_1;
     options.mathMode           = MTLMathModeRelaxed;                  // the default may drop NaN, which thread_vertex uses to discard
     id<MTLLibrary> library = [device newLibraryWithSource:@(shader_source) options:options error:&error];
-    if (!library) return error.localizedDescription;
-    if (!(sharp   = pipeline(library, @"thread_vertex", @"sharp_fragment", HDR, true, REPLACE, &error)) ||
-        !(blurred = pipeline(library, @"thread_vertex", @"blurred_fragment", HDR, true, OVER, &error)) ||
-        !(lint    = pipeline(library, @"lint_vertex", @"lint_fragment", HDR, true, ADD, &error)) ||
-        !(down    = pipeline(library, @"screen_vertex", @"down_fragment", HDR, false, REPLACE, &error)) ||
-        !(up      = pipeline(library, @"screen_vertex", @"up_fragment", HDR, false, ADD, &error)) ||
-        !(film    = pipeline(library, @"screen_vertex", @"film_fragment", VIDEO_PIXEL_FORMAT, false, REPLACE, &error)))
-        return error.localizedDescription;
+    if (!library) return error.localizedDescription ?: @"cannot compile Metal shader or pipeline";
+    if (!(next.sharp   = pipeline(library, @"thread_vertex", @"sharp_fragment", HDR, true, REPLACE, &error)) ||
+        !(next.blurred = pipeline(library, @"thread_vertex", @"blurred_fragment", HDR, true, OVER, &error)) ||
+        !(next.lint    = pipeline(library, @"lint_vertex", @"lint_fragment", HDR, true, ADD, &error)) ||
+        !(next.down    = pipeline(library, @"screen_vertex", @"down_fragment", HDR, false, REPLACE, &error)) ||
+        !(next.up      = pipeline(library, @"screen_vertex", @"up_fragment", HDR, false, ADD, &error)) ||
+        !(next.film    = pipeline(library, @"screen_vertex", @"film_fragment", VIDEO_PIXEL_FORMAT, false, REPLACE, &error)))
+        return error.localizedDescription ?: @"cannot compile Metal shader or pipeline";
 
     MTLDepthStencilDescriptor *d = [MTLDepthStencilDescriptor new];
     d.depthCompareFunction = MTLCompareFunctionGreater;                                  // reversed depth
-    reads                  = [device newDepthStencilStateWithDescriptor:d];
+    next.reads                  = [device newDepthStencilStateWithDescriptor:d];
     d.depthWriteEnabled    = YES;
-    writes                 = [device newDepthStencilStateWithDescriptor:d];
+    next.writes                 = [device newDepthStencilStateWithDescriptor:d];
+    if (!next.writes || !next.reads || fail_at("depth")) return @"cannot create depth states";
+    states = next;
+    targets = (Targets){0};
     return nil;
 }
 
@@ -80,17 +107,26 @@ static id<MTLTexture> texture(id<MTLDevice> device, MTLPixelFormat format, NSUIn
     return [device newTextureWithDescriptor:d];
 }
 
-static void fit(id<MTLDevice> device, NSUInteger width, NSUInteger height)
+static bool fit(id<MTLDevice> device, NSUInteger width, NSUInteger height)
 {
-    if (picture.width == width && picture.height == height) return;
-    color   = texture(device, HDR, width, height, true);
-    depth   = texture(device, DEPTH, width, height, true);
-    picture = texture(device, HDR, width, height, false);
-    front   = texture(device, HDR, width, height, false);
-    for (int i = 0; i < LEVELS; i++) halo[i] = texture(device, HDR, MAX(width >> (i + 1), 1u), MAX(height >> (i + 1), 1u), false);
+    if (!states.weave || states.weave.device != device || !width || !height) return false;
+    if (targets.picture.width == width && targets.picture.height == height) return true;
+    Targets next = {0};
+    next.color   = texture(device, HDR, width, height, true);
+    next.depth   = texture(device, DEPTH, width, height, true);
+    next.picture = texture(device, HDR, width, height, false);
+    next.front   = fail_at("front") ? nil : texture(device, HDR, width, height, false);
+    if (!next.color || !next.depth || !next.picture || !next.front) return false;
+    for (int i = 0; i < LEVELS; i++) {
+        if (i == 3 && fail_at("halo")) return false;
+        next.halo[i] = texture(device, HDR, MAX(width >> (i + 1), 1u), MAX(height >> (i + 1), 1u), false);
+        if (!next.halo[i]) return false;
+    }
+    targets = next;
+    return true;
 }
 
-static void fullscreen(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> state, id<MTLTexture> target, MTLLoadAction load,
+static bool fullscreen(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> state, id<MTLTexture> target, MTLLoadAction load,
                        const Frame *frame, const id<MTLTexture> *sources, int count)
 {
     MTLRenderPassDescriptor *pass        = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -98,11 +134,13 @@ static void fullscreen(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState>
     pass.colorAttachments[0].loadAction  = load;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder  = [commands renderCommandEncoderWithDescriptor:pass];
+    if (!encoder) return false;
     [encoder setRenderPipelineState:state];
     [encoder setFragmentBytes:frame length:sizeof *frame atIndex:0];
     for (int i = 0; i < count; i++) [encoder setFragmentTexture:sources[i] atIndex:(NSUInteger)i];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder endEncoding];
+    return true;
 }
 
 static void threads(id<MTLRenderCommandEncoder> encoder, unsigned kind, int count, int segments, bool soft)
@@ -113,24 +151,25 @@ static void threads(id<MTLRenderCommandEncoder> encoder, unsigned kind, int coun
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:(NSUInteger)(2 * segments + 2) instanceCount:(NSUInteger)count];
 }
 
-static void scene(id<MTLCommandBuffer> commands, id<MTLTexture> result, const Frame *frame, Cast cast, bool loom, bool solo)
+static bool scene(id<MTLCommandBuffer> commands, id<MTLTexture> result, const Frame *frame, Cast cast, bool loom, bool solo)
 {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture        = color;
+    pass.colorAttachments[0].texture        = targets.color;
     pass.colorAttachments[0].resolveTexture = result;
     pass.colorAttachments[0].loadAction     = MTLLoadActionClear;
     pass.colorAttachments[0].clearColor     = MTLClearColorMake(0, 0, 0, 0);
     pass.colorAttachments[0].storeAction    = MTLStoreActionMultisampleResolve;
-    pass.depthAttachment.texture            = depth;
+    pass.depthAttachment.texture            = targets.depth;
     pass.depthAttachment.loadAction         = MTLLoadActionClear;
     pass.depthAttachment.clearDepth         = 0;
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+    if (!encoder) return false;
     [encoder setVertexBytes:frame length:sizeof *frame atIndex:0];
-    [encoder setVertexBuffer:weave offset:0 atIndex:2];
+    [encoder setVertexBuffer:states.weave offset:0 atIndex:2];
     [encoder setFragmentBytes:frame length:sizeof *frame atIndex:0];
     for (int soft = 0; soft < 2; soft++) {                                               // sharp threads first, then the blurred ones
-        [encoder setRenderPipelineState:soft ? blurred : sharp];
-        [encoder setDepthStencilState:soft ? reads : writes];
+        [encoder setRenderPipelineState:soft ? states.blurred : states.sharp];
+        [encoder setDepthStencilState:soft ? states.reads : states.writes];
         if (loom && (!soft || frame->lens.y > 0.01f)) {
             threads(encoder, WEFT, cast.wefts, cast.weft_segments, soft);
             threads(encoder, WARP, cast.warps, cast.warp_segments, soft);
@@ -138,33 +177,43 @@ static void scene(id<MTLCommandBuffer> commands, id<MTLTexture> result, const Fr
         if (solo) threads(encoder, SOLO, cast.solos, 420, soft);
     }
     if (loom && cast.lint) {
-        [encoder setRenderPipelineState:lint];
+        [encoder setRenderPipelineState:states.lint];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:(NSUInteger)cast.lint];
     }
     [encoder endEncoding];
+    return true;
 }
 
-static Frame frame;                             // of the latest scene
-
-void video_scene(id<MTLCommandBuffer> commands, double width, double height, double time, float fade, float headroom)
+bool video_scene(id<MTLCommandBuffer> commands, double width, double height, double time, float fade, float headroom)
 {
-    fit(commands.device, (NSUInteger)lround(width * SCALE), (NSUInteger)lround(height * SCALE));
-    const Cast cast = stage(time < 0 ? 0 : time, (float)picture.width, (float)picture.height, &frame);
-    frame.size.w  = fade;
-    frame.clock.w = headroom;
+    sceneReady = false;
+    if (!commands || !fit(commands.device, (NSUInteger)lround(width * SCALE), (NSUInteger)lround(height * SCALE))) {
+        fprintf(stderr, "cannot prepare Metal scene at %.0f x %.0f\n", width, height);
+        return false;
+    }
+    const Cast cast = stage(time < 0 ? 0 : time, (float)targets.picture.width, (float)targets.picture.height, &current);
+    current.size.w  = fade;
+    current.clock.w = headroom;
 
-    // At the end the cloth melts into a glow behind the last thread, which stays sharp in a picture of its own.
-    const bool apart = time > 57.4;
-    scene(commands, picture, &frame, cast, true, !apart);
-    if (apart) scene(commands, front, &frame, cast, false, true);
+    // CPU and shader decide on the exact same rounded time.
+    const bool apart = current.clock.x > APART_SEC;
+    if (!scene(commands, targets.picture, &current, cast, true, !apart)) return false;
+    if (apart && !scene(commands, targets.front, &current, cast, false, true)) return false;
 
-    fullscreen(commands, down, halo[0], MTLLoadActionDontCare, &frame, &picture, 1);
-    for (int i = 1; i < LEVELS; i++) fullscreen(commands, down, halo[i], MTLLoadActionDontCare, &frame, &halo[i - 1], 1);
-    for (int i = LEVELS - 2; i >= 0; i--) fullscreen(commands, up, halo[i], MTLLoadActionLoad, &frame, &halo[i + 1], 1);
+    for (int i = 0; i < LEVELS; i++) {
+        const id<MTLTexture> source = i ? targets.halo[i - 1] : targets.picture;
+        if (!fullscreen(commands, states.down, targets.halo[i], MTLLoadActionDontCare, &current, &source, 1)) return false;
+    }
+    for (int i = LEVELS - 2; i >= 0; i--)
+        if (!fullscreen(commands, states.up, targets.halo[i], MTLLoadActionLoad, &current, &targets.halo[i + 1], 1)) return false;
+    sceneReady = true;
+    return true;
 }
 
-void video_film(id<MTLCommandBuffer> commands, id<MTLTexture> target)
+bool video_film(id<MTLCommandBuffer> commands, id<MTLTexture> target)
 {
-    const id<MTLTexture> sources[] = { picture, halo[0], halo[1], halo[4], front };
-    fullscreen(commands, film, target, MTLLoadActionDontCare, &frame, sources, 5);
+    if (!sceneReady) return false;
+    sceneReady = false;
+    const id<MTLTexture> sources[] = { targets.picture, targets.halo[0], targets.halo[1], targets.halo[4], targets.front };
+    return commands && target && fullscreen(commands, states.film, target, MTLLoadActionDontCare, &current, sources, 5);
 }

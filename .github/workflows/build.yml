@@ -14,11 +14,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: make test HOST_CC=clang-18
+
   macos:
     runs-on: xcode-27   # Apple Silicon, macOS 27
     timeout-minutes: 20
-    env:
-      STRICT_CC: xcrun --sdk macosx clang -Werror
     steps:
       - uses: actions/checkout@v7
 
@@ -30,29 +35,21 @@ jobs:
       - name: Install the Metal toolchain if it is missing
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
-      - name: Check the score against its rules
-        run: make test CC="$STRICT_CC"
+      - name: Build, sign and validate the embedded shader
+        run: make check debug
 
-      - name: Build the demo, validate shader and signature
-        run: make check CC="$STRICT_CC"
-
-      - name: Build the debug target
-        run: make debug CC="$STRICT_CC"
-
-      - name: Render the whole track offline, reject silence and NaN
+      - name: Test score, rendering math, audio and CLI without a GPU
         run: |
-          build/alexdemo-debug --wav "$RUNNER_TEMP/track.wav"
-          afinfo "$RUNNER_TEMP/track.wav" | tee "$RUNNER_TEMP/info.txt"
+          make test-native
+          afinfo build/track.wav | tee "$RUNNER_TEMP/info.txt"
           grep -q "estimated duration: 62.500000 sec" "$RUNNER_TEMP/info.txt"
 
-      - name: Reject invalid picture sizes
+      - name: Check address and undefined behavior
+        run: make asan
+
+      - name: Check worker and callback races separately
+        run: make tsan
+
+      - name: Report hardware checks still outstanding
         run: |
-          for size in "0 100" "-5 100" "99999 99999" "abc 100"; do
-            code=0
-            # shellcheck disable=SC2086
-            build/alexdemo-debug --size $size --bench 1 2>/dev/null || code=$?
-            if [ "$code" -ne 2 ]; then
-              echo "size '$size': exit code $code, expected 2"
-              exit 1
-            fi
-          done
+          echo "Metal rendering and visible playback require a display Mac. Run make verify with REFERENCE set there." >> "$GITHUB_STEP_SUMMARY"

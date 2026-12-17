@@ -48,7 +48,7 @@ AudioToolbox und CoreAudio.
 macOS rechnet den Framebuffer auf das Panel herunter. Die Demo gibt deshalb in
 Framebuffer-Auflösung aus und skaliert ihr Bild bewusst selbst dorthin. Wann ein
 Bild auf dem Panel erscheint, misst sie über `presentedTime` und rechnet es in
-die Bildzeit ein. Bild und gehörter Ton liegen dadurch im Median 0,01 ms auseinander.
+die Bildzeit ein. Die ältere Messung ergab im Modell eine mediane Abweichung von 0,01 ms. Der physische Versatz zwischen Panel und Lautsprechern bleibt offen. Das aktuelle Verfahren beschreibt [Technik](docs/technik.md).
 
 ## Audio (gemessen)
 

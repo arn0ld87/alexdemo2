@@ -14,6 +14,12 @@
 #define REVEAL_SEC    (18 * BAR_SEC)             // 45 s, the fifth thread: F sharp, light, the word
 
 #define JERK_SEC      (8 * BAR_SEC)              // 20 s, every thread snaps tight
+#define WEAVE_SEC     (11 * BAR_SEC)             // first red weft
+#define FIRST_BEAT_SEC (WEAVE_SEC + BEAT_SEC)    // it seats at the fell
+#define TWILL_SEC     (13 * BAR_SEC)             // faster picks form a continuous red line
+#define DARK_SEC      (17 * BAR_SEC)
+#define COUNTDOWN_SEC (23 * BAR_SEC)
+#define APART_SEC     57.4f                      // exclusive, compare in Frame precision
 #define REVEAL_FROM   (REVEAL_SEC - 0.01f)       // the light of the reveal opens, in sound and picture alike
 #define REVEAL_TO     (REVEAL_SEC + 0.05f)
 
@@ -25,8 +31,13 @@
 #define EXP  exp
 #define COS  cos
 #else
+#include <stddef.h>
+#ifdef __APPLE__
 #include <simd/simd.h>
 #define VEC4 simd_float4
+#else
+typedef float VEC4 __attribute__((vector_size(16)));
+#endif
 #define EXP  expf
 #define COS  cosf
 #endif
@@ -44,9 +55,9 @@ typedef struct {
 // y along the warp, z towards the viewer of the finished cloth.
 typedef struct {
     VEC4 eye, right, up, forward;   // camera. eye.w: focal length in half picture heights
-    VEC4 lens;                      // focus distance, aperture in pixels, smallest half width in pixels, exposure
+    VEC4 lens;                      // focus (world), aperture (px), minimum half width (px), far blur multiplier
     VEC4 size;                      // width, height of the picture in pixels, aspect, fade
-    VEC4 clock;                     // time, tension, warmth of the silk, headroom of the display
+    VEC4 clock;                     // seconds, tension, warmth of the silk, headroom of the display
     VEC4 lamp[2];                   // position, intensity
     VEC4 aim[2];                    // direction, cosine of the cone
     VEC4 glow[2];                   // color, softness of the cone
@@ -62,5 +73,12 @@ typedef struct {
     VEC4 loops;                     // number of loops, amplitude, phase, brightness of the loose companions
     VEC4 hall;                      // threads as a hyperboloid around the camera: curvature (0 flat), twist, near end, far end
 } Frame;
+
+static_assert(sizeof(Pass) == 12 && alignof(Pass) == 4, "Pass layout");
+static_assert(sizeof(Frame) == 544 && alignof(Frame) == 16, "Frame layout");
+#ifndef __METAL_VERSION__
+static_assert(offsetof(Frame, lens) == 64 && offsetof(Frame, clock) == 96 &&
+              offsetof(Frame, pluck) == 336 && offsetof(Frame, hall) == 528, "Frame offsets");
+#endif
 
 #endif

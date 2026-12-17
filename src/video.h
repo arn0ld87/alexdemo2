@@ -10,5 +10,5 @@ NSString *video_init(id<MTLDevice> device);
 
 // Drawing takes two steps. The scene is nearly all the work and needs no drawable, so it can start early.
 // The film step develops the latest scene into the target.
-void video_scene(id<MTLCommandBuffer> commands, double width, double height, double time, float fade, float headroom);
-void video_film(id<MTLCommandBuffer> commands, id<MTLTexture> target);
+bool video_scene(id<MTLCommandBuffer> commands, double width, double height, double time, float fade, float headroom);
+bool video_film(id<MTLCommandBuffer> commands, id<MTLTexture> target);

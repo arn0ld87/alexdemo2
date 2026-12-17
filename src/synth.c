@@ -2,6 +2,7 @@
 // players), a thick bowed cord as bass, and the loom itself as percussion (modal resonators).
 // Everything is computed sample by sample from the score, from front to back.
 #include "synth.h"
+#include "limiter.h"
 #include "config.h"
 #include "score.h"
 
@@ -15,7 +16,6 @@ typedef simd_float2 Stereo;
 #define D3       146.832f
 #define TAU      6.28318530718f
 #define CONTROL  40                            // frames between two updates of the slow parameters
-#define LOOK     96                            // look-ahead of the limiter
 #define BUSES    6
 
 enum { STRINGS, BOWS, BASS, LOOM, RUB, TONES };
@@ -107,6 +107,11 @@ static void string_pluck(String *s, const Event *e, float tension)
     s->energy  = 1;
 }
 
+static inline float interpolate(float a, float b, float c, float d, float f)
+{
+    return b + 0.5f * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+}
+
 static inline Stereo string_run(String *s)
 {
     Stereo sum = 0;
@@ -115,7 +120,7 @@ static inline Stereo string_run(String *s)
         const uint32_t i  = (uint32_t)at;
         const float    f  = at - (float)i, *line = s->line[p];
         const float a = line[(i - 1) & (LINE - 1)], b = line[i & (LINE - 1)], c = line[(i + 1) & (LINE - 1)], d = line[(i + 2) & (LINE - 1)];
-        const float x = b + 0.5f * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+        const float x = interpolate(a, b, c, d, f);
         const float y = s->loss[p] * ((1 - s->damp) * x + s->damp * s->memory[p]);      // brightness fades first
         const float z = STIFF * (y - s->out[p]) + s->in[p];                             // slight stiffness
         s->memory[p] = x, s->in[p] = y, s->out[p] = z;
@@ -220,8 +225,8 @@ static void bow_control(int index, float age)
     Bowing     *b   = &bowing[index];
     const float cents = 11 * smooth(0.15f, 0.9f, age);                                  // vibrato grows into the note
     // Before the jerk the players are too low and apart from each other. Every click of the ratchet pulls the chord up.
-    const float t = bow->beat * BEAT_SEC + age, loose = t < 20 ? 1 - smooth(3, 18.6f, t) : 0;
-    const float slack = t < 20 ? 1200 * log2f(pitch_of(pull)) + loose * 75 * sinf((float)index * 2.1f + 0.8f + 0.23f * t) : 0;
+    const float t = bow->beat * BEAT_SEC + age, loose = t < JERK_SEC ? 1 - smooth(3, 18.6f, t) : 0;
+    const float slack = t < JERK_SEC ? 1200 * log2f(pitch_of(pull)) + loose * 75 * sinf((float)index * 2.1f + 0.8f + 0.23f * t) : 0;
     for (int i = 0; i < PLAYERS; i++) {
         const float drift = slack + (7.0f + 26 * loose) * sinf(age * (0.31f + 0.13f * (float)i) + 2.4f * (float)i) + (2.4f + 9 * loose) * ((float)i - 3);
         const float wave  = cents * sinf(TAU * b->rate[i] * age + 1.7f * (float)i);
@@ -255,8 +260,11 @@ static inline Stereo bow_run(int index)
 // MARK: bass, the thick cord
 
 static float cord_tables[2][TABLE + 1];
-static float cord_gain, cord_step, cord_phase, cord_low, cord_cut, cord_aim;
-static const float *cord_table = cord_tables[0];
+typedef struct {
+    float gain, step, phase, low, cut, aim;
+    const float *table;
+} Bass;
+static Bass bass;
 
 static void cord_control(float beat)
 {
@@ -264,29 +272,32 @@ static void cord_control(float beat)
     while (i >= 0 && cords[i].beat > beat) i--;
     const float age = i < 0 ? 0 : (beat - cords[i].beat) * BEAT_SEC, length = i < 0 ? 0 : cords[i].beats * BEAT_SEC;
     const bool  on  = i >= 0 && age < length;
-    cord_aim = on ? cords[i].level * (0.62f + 0.38f * expf(-age * 5)) : 0;
-    cord_cut = 1 - expf(-TAU * (520 + 2400 * expf(-age * 9)) / RATE);
+    bass.aim = on ? cords[i].level * (0.62f + 0.38f * expf(-age * 5)) : 0;
+    bass.cut = 1 - expf(-TAU * (520 + 2400 * expf(-age * 9)) / RATE);
     if (!on) return;
-    cord_step  = cords[i].ratio * D3 / RATE;
-    cord_table = cord_tables[cords[i].fifth];
+    bass.step  = cords[i].ratio * D3 / RATE;
+    bass.table = cord_tables[cords[i].fifth];
 }
 
 static inline float cord_run(void)
 {
-    cord_gain  += (cord_aim > cord_gain ? 0.0035f : 0.0010f) * (cord_aim - cord_gain);
-    cord_phase += cord_step;
-    cord_phase -= (float)(int)cord_phase;
-    const float x = cord_phase * TABLE;
+    bass.gain  += (bass.aim > bass.gain ? 0.0035f : 0.0010f) * (bass.aim - bass.gain);
+    bass.phase += bass.step;
+    bass.phase -= (float)(int)bass.phase;
+    const float x = bass.phase * TABLE;
     const int   k = (int)x;
-    const float y = cord_table[k] + (x - (float)k) * (cord_table[k + 1] - cord_table[k]);
-    cord_low += cord_cut * (y - cord_low);
-    return (0.35f * y + 0.65f * cord_low) * cord_gain * 0.17f;
+    const float y = bass.table[k] + (x - (float)k) * (bass.table[k + 1] - bass.table[k]);
+    bass.low += bass.cut * (y - bass.low);
+    return (0.35f * y + 0.65f * bass.low) * bass.gain * 0.17f;
 }
 
 // MARK: silk on silk, a noise that turns into strings as its resonances narrow
 
-static Stereo rub_a[RUBS], rub_b[RUBS];
-static float  rub_g[RUBS], rub_k[RUBS], rub_level[RUBS], rub_gain, rub_base, stroke, stroke_aim, grain;
+typedef struct {
+    Stereo a[RUBS], b[RUBS];
+    float g[RUBS], k[RUBS], level[RUBS], gain, base, stroke, stroke_aim, grain;
+} Friction;
+static Friction silk;
 
 static void rub_control(float t, float tension)
 {
@@ -298,27 +309,27 @@ static void rub_control(float t, float tension)
     for (int i = 0; i < RUBS; i++) {
         const float ratio = score_rub(i, t);
         const float hz    = cloth[i] * powf(ratio * D3 * sqrtf(fmaxf(tension, 0.25f)) / cloth[i], order);
-        rub_g[i]     = tanf((float)M_PI * hz / RATE);
-        rub_k[i]     = 1 / q;
-        rub_level[i] = 0.016f * sqrtf(q) * sqrtf(400 / hz) * (i > 4 ? 0.7f : 1);
+        silk.g[i]     = tanf((float)M_PI * hz / RATE);
+        silk.k[i]     = 1 / q;
+        silk.level[i] = 0.016f * sqrtf(q) * sqrtf(400 / hz) * (i > 4 ? 0.7f : 1);
     }
-    stroke_aim *= 1 - CONTROL / (0.45f * RATE);
-    rub_gain = curve(gain, t);
-    rub_base = 0.05f + 0.28f * smooth(9, 19, t);                               // single strokes first, later a steady bow
+    silk.stroke_aim *= 1 - CONTROL / (0.45f * RATE);
+    silk.gain = curve(gain, t);
+    silk.base = 0.05f + 0.28f * smooth(9, 19, t);                               // single strokes first, later a steady bow
 }
 
 static inline Stereo rub_run(void)
 {
-    stroke += 0.0009f * (stroke_aim - stroke);
-    grain  += 0.006f * (white() - grain);
-    const float  touch = rub_gain * (rub_base + stroke) * (0.92f + 40 * grain * grain);
+    silk.stroke += 0.0009f * (silk.stroke_aim - silk.stroke);
+    silk.grain  += 0.006f * (white() - silk.grain);
+    const float  touch = silk.gain * (silk.base + silk.stroke) * (0.92f + 40 * silk.grain * silk.grain);
     const Stereo in    = (Stereo){ white(), white() };
     Stereo       sum   = 0;
     for (int i = 0; i < RUBS; i++) {                                           // state variable band-passes
-        const float  g = rub_g[i], a = 1 / (1 + g * (g + rub_k[i]));
-        const Stereo v = a * (rub_a[i] + g * (in - rub_b[i])), w = rub_b[i] + g * v;
-        rub_a[i] = 2 * v - rub_a[i], rub_b[i] = 2 * w - rub_b[i];
-        sum += v * (rub_k[i] * rub_level[i]);
+        const float  g = silk.g[i], a = 1 / (1 + g * (g + silk.k[i]));
+        const Stereo v = a * (silk.a[i] + g * (in - silk.b[i])), w = silk.b[i] + g * v;
+        silk.a[i] = 2 * v - silk.a[i], silk.b[i] = 2 * w - silk.b[i];
+        sum += v * (silk.k[i] * silk.level[i]);
     }
     return sum * touch * 2.2f;
 }
@@ -374,24 +385,27 @@ static inline Stereo tone_run(void)
 #define LINES 8
 #define ROOM  8192
 static const int   lengths[LINES] = { 1129, 1327, 1559, 1811, 2053, 2311, 2591, 2887 };
-static float       room[LINES][ROOM], room_low[LINES], room_high[LINES], room_gain[LINES], room_sway[LINES];
-static float       spread[4][1024];
-static Stereo      early[4096];
-static uint32_t    room_head;
+typedef struct {
+    float room[LINES][ROOM], low[LINES], high[LINES], gain[LINES], sway[LINES];
+    float spread[4][1024];
+    Stereo early[4096];
+    uint32_t head;
+} Reverb;
+static Reverb hall;
 
 static void room_control(float t)
 {
     static const float seconds[][2] = { { 0, .4f }, { 9, .5f }, { 19, .95f }, { 20, 1.5f }, { 30, 1.5f }, { 42, 2.2f }, { 42.5f, 3 }, { 99, 2.8f } };
     const float decay = curve(seconds, t);
     for (int i = 0; i < LINES; i++) {
-        room_gain[i] = powf(10, -3 * (float)lengths[i] / (decay * RATE));
-        room_sway[i] = 9 * sinf(t * (0.53f + 0.11f * (float)i) + (float)i);
+        hall.gain[i] = powf(10, -3 * (float)lengths[i] / (decay * RATE));
+        hall.sway[i] = 9 * sinf(t * (0.53f + 0.11f * (float)i) + (float)i);
     }
 }
 
 static inline float diffuse(float *line, int length, float x)
 {
-    float      *cell = &line[room_head % (uint32_t)length];
+    float      *cell = &line[hall.head % (uint32_t)length];
     const float y = *cell - 0.62f * x;
     *cell = x + 0.62f * y;
     return y;
@@ -399,63 +413,54 @@ static inline float diffuse(float *line, int length, float x)
 
 static inline Stereo room_run(Stereo in)
 {
-    early[room_head & 4095] = in;                                              // 14 ms before the room answers
-    in = early[(room_head - 672) & 4095];
-    const float left  = diffuse(spread[1], 379, diffuse(spread[0], 142, in.x));
-    const float right = diffuse(spread[3], 421, diffuse(spread[2], 167, in.y));
+    hall.early[hall.head & 4095] = in;                                              // 14 ms before the room answers
+    in = hall.early[(hall.head - 672) & 4095];
+    const float left  = diffuse(hall.spread[1], 379, diffuse(hall.spread[0], 142, in.x));
+    const float right = diffuse(hall.spread[3], 421, diffuse(hall.spread[2], 167, in.y));
     float       tap[LINES], sum = 0;
     for (int i = 0; i < LINES; i++) {
-        const float    at = (float)lengths[i] + room_sway[i];
+        const float    at = (float)lengths[i] + hall.sway[i];
         const uint32_t n  = (uint32_t)at;
         const float    f  = at - (float)n;
-        const float    x  = room[i][(room_head - n) & (ROOM - 1)] * (1 - f) + room[i][(room_head - n - 1) & (ROOM - 1)] * f;
-        room_low[i]  += 0.58f * (x - room_low[i]);                             // soft walls
-        room_high[i] += 0.012f * (room_low[i] - room_high[i]);                 // no rumble
-        tap[i] = (room_low[i] - room_high[i]) * room_gain[i];
+        const float    x  = hall.room[i][(hall.head - n) & (ROOM - 1)] * (1 - f) + hall.room[i][(hall.head - n - 1) & (ROOM - 1)] * f;
+        hall.low[i]  += 0.58f * (x - hall.low[i]);                             // soft walls
+        hall.high[i] += 0.012f * (hall.low[i] - hall.high[i]);                 // no rumble
+        tap[i] = (hall.low[i] - hall.high[i]) * hall.gain[i];
         sum   += tap[i];
     }
     for (int i = 0; i < LINES; i++)
-        room[i][room_head & (ROOM - 1)] = tap[i] - sum * (2.0f / LINES) + (i & 1 ? right : left);
-    room_head++;
+        hall.room[i][hall.head & (ROOM - 1)] = tap[i] - sum * (2.0f / LINES) + (i & 1 ? right : left);
+    hall.head++;
     return (Stereo){ tap[0] - tap[3] + tap[4] - tap[7], tap[1] - tap[2] + tap[5] - tap[6] } * 0.42f;
 }
 
 // MARK: master
 
-static Stereo   rumble_x, rumble_y, weight, veil, haze, delayed[2 * LOOK];
-static float    air;                                                            // a veil lies over the first part, the jerk lifts it
-static float    light;                                                          // the top octave opens together with the light on the word
-static float    need[LOOK], soften[LOOK], soften_sum = LOOK, held = 1, level_slow;
-static uint32_t master_head;
+typedef struct {
+    Stereo rumble_x, rumble_y, weight, veil, haze;
+    float air, light, level_slow;
+    Limiter limiter;
+} Master;
+static Master master;
 
 static inline Stereo master_run(Stereo x)
 {
-    rumble_y = 0.9965f * (rumble_y + x - rumble_x);                            // 27 Hz high-pass
-    rumble_x = x;
-    x = rumble_y;
+    master.rumble_y = 0.9965f * (master.rumble_y + x - master.rumble_x);                            // 27 Hz high-pass
+    master.rumble_x = x;
+    x = master.rumble_y;
 
-    veil += 0.37f * (x - veil);
-    x    += air * (x - veil);
-    haze += 0.60f * (x - haze);
-    x    += light * (x - haze);
+    master.veil += 0.37f * (x - master.veil);
+    x    += master.air * (x - master.veil);
+    master.haze += 0.60f * (x - master.haze);
+    x    += master.light * (x - master.haze);
 
-    weight += 0.021f * (x - weight);                                           // gentle glue that does not listen to the bass
-    const Stereo heard = x - weight;
-    level_slow += 0.00026f * (simd_dot(heard, heard) - level_slow);
-    const float over = level_slow / 0.045f;
+    master.weight += 0.021f * (x - master.weight);                                           // gentle glue that does not listen to the bass
+    const Stereo heard = x - master.weight;
+    master.level_slow += 0.00026f * (simd_dot(heard, heard) - master.level_slow);
+    const float over = master.level_slow / 0.045f;
     x *= 0.88f * (over > 1 ? powf(over, -0.16f) : 1);
 
-    const float peak = fmaxf(fabsf(x.x), fabsf(x.y)), ceiling = 0.86f;         // limiter that looks ahead
-    need[master_head % LOOK] = peak > ceiling ? ceiling / peak : 1;
-    float least = 1;
-    for (int i = 0; i < LOOK; i++) least = fminf(least, need[i]);
-    held = least < held ? least : held + 0.00030f * (least - held);
-    soften_sum += held - soften[master_head % LOOK];
-    soften[master_head % LOOK] = held;
-    const Stereo y = delayed[(master_head + 2 * LOOK - (2 * LOOK - 2)) % (2 * LOOK)];
-    delayed[master_head % (2 * LOOK)] = x;
-    master_head++;
-    return y * (soften_sum / LOOK);
+    return limit_peak(&master.limiter, x);
 }
 
 // MARK: score
@@ -478,13 +483,13 @@ static void trigger(const Event *e, float tension)
         case TICK:
             hit(&glint, e->place, 0.018f * e->strength, 0.10f, 0.2f, 1.5f, 0);
             if (e->shaft != GAP) tone(e->ratio * D3 * pitch_of(tension) * (1 + 0.008f * white()), 0.62f * e->strength, 1.7f, e->place);
-            stroke_aim += 0.9f * e->strength;
+            silk.stroke_aim += 0.9f * e->strength;
             break;
         case RATCHET:
             hit(&pawl, e->place, 0.34f * e->strength, 0.10f, 0.7f, 3, 0);
             hit(&pawl, e->place, 0.22f * e->strength, 0.10f, 0.7f, 2, 21);
             hit(&reed, e->place, 0.10f * e->strength, 0.6f, 0.2f, 4, 2);
-            if (e->time < 20) stroke_aim += 1.1f * e->strength;
+            if (e->time < JERK_SEC) silk.stroke_aim += 1.1f * e->strength;
             break;
         case PLUCK: {
             String *s = &strings[e->shaft][e->octave + 1];
@@ -512,6 +517,19 @@ static void trigger(const Event *e, float tension)
 
 void synth_init(void)
 {
+    // One synthesizer per process. All delay memory is static and worker-owned.
+    memset(strings, 0, sizeof strings);
+    memset(bowing, 0, sizeof bowing);
+    memset(hits, 0, sizeof hits);
+    memset(wefts, 0, sizeof wefts);
+    memset(tones, 0, sizeof tones);
+    memset(&hall, 0, sizeof hall);
+    body = reed = treadle = pawl = glint = (Bank){0};
+    bass = (Bass){ .table = cord_tables[0] };
+    silk = (Friction){0};
+    master = (Master){0};
+    next_hit = next_weft = next_tone = 0;
+    pull = direct = 0;
     seed = 0x2545F491;
     position = 0, next_event = 0;
     for (int i = 0; i < SHAFTS; i++)
@@ -525,32 +543,67 @@ void synth_init(void)
     static const float partials[16] = { .80f, 1, .86f, .62f, .50f, .42f, .30f, .24f, .17f, .13f, .10f, .08f, .06f, .05f, .04f, .03f };
     build_table(cord_tables[0], 60, 1, false, partials);
     build_table(cord_tables[1], 60, 1, true, partials);
-    for (int i = 0; i < LOOK; i++) need[i] = soften[i] = 1;
+    limiter_reset(&master.limiter);
 #ifdef DEBUG_BUILD
-    if (getenv("SOLO")) solo = (unsigned)atoi(getenv("SOLO"));
+    solo = getenv("SOLO") ? (unsigned)strtoul(getenv("SOLO"), NULL, 10) : ~0u;
 #endif
-    float skipped[2 * (2 * LOOK - 2)];
-    synth_render(skipped, 2 * LOOK - 2);
+    float skipped[2 * LIMIT_DELAY];
+    synth_render(skipped, LIMIT_DELAY);
+}
+
+static void control(float t)
+{
+    const float tension = score_tension(t), beat = t / BEAT_SEC;
+    pull += 0.012f * (tension - pull);
+    if (t < 21) for (int i = 0; i < SHAFTS; i++) for (int k = 0; k < 4; k++) string_tune(&strings[i][k], tension);
+    for (int i = 0; i < BOW_COUNT; i++) if (beat >= bows[i].beat && beat < bows[i].beat + bows[i].beats + 4) bow_control(i, (beat - bows[i].beat) * BEAT_SEC);
+    cord_control(beat);
+    rub_control(t, tension);
+    room_control(t);
+    master.air   = 0.2f + 0.9f * smooth(19.9f, 20.1f, t);
+    master.light = smooth(REVEAL_FROM, REVEAL_TO, t);
+    // Two moments where every thread is held: the beat before the jerk, and the cut into the dark.
+    direct = 1 - smooth(19.355f, 19.375f, t) * (1 - smooth(19.98f, 19.99f, t)) - smooth(42.47f, 42.485f, t) * (1 - smooth(42.49f, 42.495f, t));
+    if (direct <= 0.0001f) clear_direct();
+}
+
+static inline Stereo loom_run(void)
+{
+    for (int i = 0; i < HITS; i++) {
+        Hit *h = &hits[i];
+        if (!h->bank || (h->age += 1) < 0) continue;
+        const float x = h->age / h->width, fade = expf(-h->age / h->fade);
+        if (x > 1 && fade < 0.001f) { h->bank = NULL; continue; }
+        h->low += 0.5f * (white() - h->low);
+        const Stereo force = h->side * ((x < 1 ? sinf((float)M_PI * x) : 0) + h->noise * h->low * fade);
+        // The resonators are fed through their state, so all hits of one frame add up.
+        for (int m = 0; m < MODES; m++) h->bank->y1[m] += h->bank->b[m] * force;
+    }
+    Stereo loom = bank_run(&reed, 0) + bank_run(&treadle, 0) * 1.1f + bank_run(&pawl, 0) * 1.0f + bank_run(&glint, 0) * 0.5f;
+    for (int i = 0; i < 6; i++) loom += weft_run(&wefts[i]);
+    loom *= 0.48f * direct;                                           // wood does not get infinitely loud
+    loom *= simd_rsqrt(1 + loom * loom * 5.5f);
+    return loom;
+}
+
+static inline Stereo mix_buses(const Stereo *bus)
+{
+    Stereo dry = 0, send = 0;
+    for (int i = 0; i < BUSES; i++) {
+#ifdef DEBUG_BUILD
+        if (!(solo >> i & 1)) continue;
+#endif
+        dry  += bus[i] * mix_level[i];
+        send += bus[i] * (mix_level[i] * mix_send[i]);
+    }
+    return master_run(dry + room_run(send));
 }
 
 void synth_render(float *out, uint32_t frames)
 {
     for (uint32_t n = 0; n < frames; n++, position++) {
         const float t = (float)(position / CONTROL * CONTROL) / RATE;
-        if (position % CONTROL == 0) {
-            const float tension = score_tension(t), beat = t / BEAT_SEC;
-            pull += 0.012f * (tension - pull);
-            if (t < 21) for (int i = 0; i < SHAFTS; i++) for (int k = 0; k < 4; k++) string_tune(&strings[i][k], tension);
-            for (int i = 0; i < BOW_COUNT; i++) if (beat >= bows[i].beat && beat < bows[i].beat + bows[i].beats + 4) bow_control(i, (beat - bows[i].beat) * BEAT_SEC);
-            cord_control(beat);
-            rub_control(t, tension);
-            room_control(t);
-            air   = 0.2f + 0.9f * smooth(19.9f, 20.1f, t);
-            light = smooth(REVEAL_FROM, REVEAL_TO, t);
-            // Two moments where every thread is held: the beat before the jerk, and the cut into the dark.
-            direct = 1 - smooth(19.355f, 19.375f, t) * (1 - smooth(19.98f, 19.99f, t)) - smooth(42.47f, 42.485f, t) * (1 - smooth(42.49f, 42.495f, t));
-            if (direct <= 0.0001f) clear_direct();
-        }
+        if (position % CONTROL == 0) control(t);
         while (next_event < score_length && score[next_event].time * RATE <= (float)position) {
             trigger(&score[next_event], score_tension(score[next_event].time));
             next_event++;
@@ -567,32 +620,13 @@ void synth_render(float *out, uint32_t frames)
             if (beat >= bows[i].beat && beat < bows[i].beat + bows[i].beats + bows[i].release / BEAT_SEC) bus[BOWS] += bow_run(i);
         bus[BASS] = cord_run() * direct;
 
-        for (int i = 0; i < HITS; i++) {
-            Hit *h = &hits[i];
-            if (!h->bank || (h->age += 1) < 0) continue;
-            const float x = h->age / h->width, fade = expf(-h->age / h->fade);
-            if (x > 1 && fade < 0.001f) { h->bank = NULL; continue; }
-            h->low += 0.5f * (white() - h->low);
-            const Stereo force = h->side * ((x < 1 ? sinf((float)M_PI * x) : 0) + h->noise * h->low * fade);
-            // The resonators are fed through their state, so all hits of one frame add up.
-            for (int m = 0; m < MODES; m++) h->bank->y1[m] += h->bank->b[m] * force;
-        }
-        bus[LOOM] = bank_run(&reed, 0) + bank_run(&treadle, 0) * 1.1f + bank_run(&pawl, 0) * 1.0f + bank_run(&glint, 0) * 0.5f;
-        for (int i = 0; i < 6; i++) bus[LOOM] += weft_run(&wefts[i]);
-        bus[LOOM] *= 0.48f * direct;                                           // wood does not get infinitely loud
-        bus[LOOM] *= simd_rsqrt(1 + bus[LOOM] * bus[LOOM] * 5.5f);
+        bus[LOOM] = loom_run();
         bus[RUB]   = rub_run();
         bus[TONES] = tone_run();
 
-        Stereo dry = 0, send = 0;
-        for (int i = 0; i < BUSES; i++) {
-#ifdef DEBUG_BUILD
-            if (!(solo >> i & 1)) continue;
-#endif
-            dry  += bus[i] * mix_level[i];
-            send += bus[i] * (mix_level[i] * mix_send[i]);
-        }
-        const Stereo y = master_run(dry + room_run(send)) * (1 - smooth(61.2f, 62.4f, t));
+        // The output envelope uses the output sample, not the look-ahead cursor.
+        const float output_time = position >= LIMIT_DELAY ? (float)(position - LIMIT_DELAY) / RATE : 0;
+        const Stereo y = mix_buses(bus) * (1 - smooth(61.2f, 62.4f, output_time));
         out[2 * n] = y.x, out[2 * n + 1] = y.y;
     }
 }
