@@ -1,12 +1,12 @@
 # AlexDemo 64k
 
-`Spec.md` (v3.0) is the contract: every requirement, limit, stage and the final verification live there. `ENVIRONMENT.json` describes this Mac. This file adds the quality bar and the working method the spec leaves open. Where they disagree, `Spec.md` wins.
+`Spec.md` (v3.1) is the contract: every requirement, limit, stage and the final verification live there. `ENVIRONMENT.json` describes this Mac. This file adds the quality bar and the working method the spec leaves open. Where they disagree, `Spec.md` wins.
 
 ## Quality bar
 
 The measure is the **jury**: a demoscene jury and a musician in front of this MacBook Air, sound on, lights off. Iterate until you would show the demo to them. The spec checklist is the floor. Time, tokens and iterations are unlimited (`ENVIRONMENT.json` → `limits`), so spend them.
 
-- **64 KiB is a budget.** Spend the bytes on shaders, synthesis and timeline data, write plain unpacked code, and fill the remainder inside the signed binary. When quality and byte count pull apart, quality wins within the spec.
+- **Quality over bytes.** There is no size limit. Write plain unpacked code and spend bytes where they improve picture or sound.
 - **One work.** One visual language (palette, light, materials, motion), one musical idea that develops, and every phase growing out of the one before along FROM NOISE TO ORDER.
 
 ## Direction first

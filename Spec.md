@@ -1,8 +1,10 @@
 # AlexDemo 64k (macOS)
+
+*Change 3.1 (2026-12-17): the exact file size of 65,536 bytes is dropped. The executable may be larger; the name stays.*
  
 *Specification v3.0 (2026-12-17): scope reduced to one 64k executable for macOS on Apple Silicon. Build and test happen only on this Mac. This document replaces all earlier versions completely.*
  
-Create one original real-time audiovisual demo, `alexdemo-64k`, as a native macOS arm64 executable of exactly **65,536 bytes**.
+Create one original real-time audiovisual demo, `alexdemo-64k`, as a native macOS arm64 executable. There is no size limit.
  
 ## Build and test host (mandatory)
  
@@ -16,11 +18,11 @@ All work happens on this Mac (MacBook Air M3, Apple Silicon, macOS):
  
 ## Required executable
  
-- `alexdemo-64k`: exactly **65,536 bytes** on disk (exact size, not an upper limit).
+- `alexdemo-64k`: one file, no size limit.
 - Native Mach-O arm64 command-line executable (no `.app` bundle needed), started with `./alexdemo-64k`.
-- It must run on Apple Silicon, which requires a valid code signature. An ad-hoc signature is enough. Reach the exact size **inside** the signed binary (e.g. a zero-filled section or a sized data array), not by appending bytes after signing. Verify with `codesign -v` after the size is final.
+- It must run on Apple Silicon, which requires a valid code signature. An ad-hoc signature is enough. Verify with `codesign -v`.
 - Not allowed: shell scripts, interpreted source, bytecode wrappers, archives, launchers, or thin wrappers around another program.
-- Self-decompression is allowed but optional. 64k is enough without it; prefer no packer, because executing unpacked code on Apple Silicon needs MAP_JIT handling.
+- Self-decompression is allowed but optional. Prefer no packer, because executing unpacked code on Apple Silicon needs MAP_JIT handling.
 - Use only system frameworks that ship with macOS: Cocoa/AppKit, Metal (preferred) or OpenGL (deprecated, only if it still works on this macOS version), AudioToolbox/CoreAudio. No third-party libraries, nothing to download or ship.
  
 ## Creative brief
@@ -71,11 +73,11 @@ Stop after each stage with a short status (what was done, what was verified, ope
 1. Host check + `ENVIRONMENT.md` + build skeleton: window, Metal/GL context, audio output, Escape, automatic exit.
 2. Synthesizer and music timeline (50–70 s).
 3. Visuals: three phases, transitions, sync to music, "Alex" text.
-4. Size fitting to exactly 65,536 bytes with valid signature, final verification.
+4. Valid signature, final verification.
  
 ## Deliverables (in the project folder)
  
-1. `alexdemo-64k`, exactly 65,536 bytes;
+1. `alexdemo-64k`;
 2. complete source code;
 3. build files (e.g. `Makefile` or `build.sh`);
 4. `README.md` with the exact build commands and a short description of the implementation;
@@ -84,7 +86,6 @@ Stop after each stage with a short status (what was done, what was verified, ope
 ## Final verification (on this Mac)
  
 - Build from a clean state with the documented command.
-- `stat -f %z alexdemo-64k` prints `65536`.
 - `file alexdemo-64k` reports a Mach-O 64-bit arm64 executable.
 - `codesign -v alexdemo-64k` succeeds.
 - Run it and measure runtime with `time`. Must be between 50 and 70 s, exit code 0. Tell me when it starts, so I can watch and listen.
